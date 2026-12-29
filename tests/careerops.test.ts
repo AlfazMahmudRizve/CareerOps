@@ -52,6 +52,7 @@ describe('Calibrated Deterministic ATS Analyzer', () => {
     expect(hasTokenMatch('experience with c++, c#, go, ai, ml, and k8s', 'c++')).toBe(true);
     expect(hasTokenMatch('experience with c++, c#, go, ai, ml, and k8s', 'go')).toBe(true);
     expect(hasTokenMatch('experience with c++, c#, go, ai, ml, and k8s', 'k8s')).toBe(true);
+    expect(hasTokenMatch('skills include python and graphql.', 'graphql')).toBe(true);
   });
 
   it('recognizes synonyms (golang->go, k8s->kubernetes) and short skills without +15 inflation', async () => {

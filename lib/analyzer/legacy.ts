@@ -127,7 +127,8 @@ function escapeRegex(s: string): string {
  */
 export function hasTokenMatch(textLower: string, term: string): boolean {
   const escaped = escapeRegex(term.toLowerCase());
-  const re = new RegExp(`(?:^|[^a-z0-9_+#.])${escaped}(?:$|[^a-z0-9_+#.])`, 'i');
+  // Allow sentence-ending period (e.g. "GraphQL.") while still blocking ".js"/".net" collisions
+  const re = new RegExp(`(?:^|[^a-z0-9_+#])(?<!\\.[a-z0-9])${escaped}(?=$|[^a-z0-9_+#.]|\\.(?![a-z0-9]))`, 'i');
   return re.test(textLower);
 }
 
@@ -183,7 +184,9 @@ function extractDomainPhrases(text: string, exclude: Set<string>): string[] {
   for (const phrase of rawPhrases) {
     const cleaned = phrase
       .toLowerCase()
-      .replace(/^[^a-z0-9+#.]+|[^a-z0-9+#.]+$/g, '')
+      .replace(/^(?:and|or|the|a|an|with|in|of|for|to|our|your|their)\s+/i, '')
+      .replace(/^[^a-z0-9+#]+|[^a-z0-9+#]+$/g, '')
+      .replace(/[.,;:!?]+$/g, '')
       .replace(/\s+/g, ' ')
       .trim();
 
@@ -191,7 +194,7 @@ function extractDomainPhrases(text: string, exclude: Set<string>): string[] {
     if (/^\d+$/.test(cleaned)) continue;
     const words = cleaned.split(' ');
     if (words.length > 3) continue;
-    if (words.every((w) => NOISE_WORDS.has(w) || w.length < 3)) continue;
+    if (words.every((w) => NOISE_WORDS.has(w) || w.length < 3 || w === 'and' || w === 'or')) continue;
     if (NOISE_WORDS.has(cleaned)) continue;
 
     const canonical = canonicalizeSkill(cleaned);
