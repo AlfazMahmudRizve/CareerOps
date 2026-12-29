@@ -21,17 +21,20 @@ import {
   RotateCcw,
   Layers,
   Wand2,
+  AlertTriangle,
 } from 'lucide-react';
-import type { TopGradeTailoredPayload } from '@/lib/tailor/top-grade';
+import type { TopGradeTailoredPayload } from '@/lib/tailor/types';
 import type { ResumeData } from '@/components/builder/ResumeForm';
 import { ExecutiveTemplate } from '@/components/pdf/ExecutiveTemplate';
-import { PDFDownloadLink } from '@react-pdf/renderer';
+import { safeSetLocal } from '@/lib/storage';
 
 export interface TailorWorkspaceModalProps {
   isOpen: boolean;
   onClose: () => void;
   data: TopGradeTailoredPayload | null;
   isLoading: boolean;
+  error?: string | null;
+  onRetry?: () => void;
   originalScore?: number;
 }
 
@@ -51,27 +54,24 @@ export function formatPayloadToResumeData(
   data: TopGradeTailoredPayload,
   acceptedBulletsState: Record<string, boolean> = {}
 ): ResumeData {
-  const fullName = data.personal?.fullName || data.fullName || '';
-  const email = data.personal?.email || data.email || '';
-  const phone = data.personal?.phone || data.phone || '';
-  const linkedin = data.personal?.linkedin || data.linkedin || '';
-  const portfolio = data.personal?.portfolio || data.portfolio || '';
+  const fullName = data.personal?.fullName || '';
+  const email = data.personal?.email || '';
+  const phone = data.personal?.phone || '';
+  const linkedin = data.personal?.linkedin || '';
+  const portfolio = data.personal?.portfolio || '';
 
-  const skillsStr =
-    typeof data.skills === 'string'
-      ? data.skills
-      : [
-          ...(data.skills?.technical || []),
-          ...(data.skills?.tools || []),
-          ...(data.skills?.soft || []),
-        ]
-          .filter(Boolean)
-          .join(', ');
+  const skillsStr = [
+    ...(data.skills?.technical || []),
+    ...(data.skills?.tools || []),
+    ...(data.skills?.soft || []),
+  ]
+    .filter(Boolean)
+    .join(', ');
 
   const experience = (data.experience || []).map((exp, expIdx) => {
     const finalBullets = (exp.bullets || []).map((b, bulletIdx) => {
       const key = `${expIdx}-${bulletIdx}`;
-      const isAccepted = acceptedBulletsState[key] !== false; // default true
+      const isAccepted = acceptedBulletsState[key] !== false;
       if (isAccepted) {
         return b;
       }
@@ -79,7 +79,8 @@ export function formatPayloadToResumeData(
     });
 
     const description = finalBullets
-      .map((b) => (b.trim().startsWith('•') ? b.trim() : `• ${b.trim()}`))
+      .map((b) => b.replace(/^[•\-*]\s*/, '').trim())
+      .filter(Boolean)
       .join('\n');
 
     return {
@@ -87,7 +88,7 @@ export function formatPayloadToResumeData(
       role: exp.role || '',
       startDate: exp.startDate || '',
       endDate: exp.endDate || '',
-      description: description || exp.description || '',
+      description,
     };
   });
 
@@ -96,23 +97,25 @@ export function formatPayloadToResumeData(
     degree: edu.degree || '',
     startDate: edu.startDate || '',
     endDate: edu.endDate || '',
-    description: edu.details || edu.description || '',
+    description: edu.details || '',
   }));
 
   const projects = (data.projects || []).map((proj) => {
     const description = (proj.bullets || [])
-      .map((b) => (b.trim().startsWith('•') ? b.trim() : `• ${b.trim()}`))
+      .map((b) => b.replace(/^[•\-*]\s*/, '').trim())
+      .filter(Boolean)
       .join('\n');
     return {
       title: proj.title || '',
       techStack: proj.techStack || '',
       link: proj.link || '',
-      description: description || proj.description || '',
+      description,
     };
   });
 
   return {
     fullName,
+    professionalTitle: '',
     email,
     phone,
     linkedin,
@@ -123,6 +126,7 @@ export function formatPayloadToResumeData(
     projects,
     certifications: [],
     skills: skillsStr,
+    includeRegionalProfile: false,
   };
 }
 
@@ -158,18 +162,26 @@ export function TailorWorkspaceModal({
   onClose,
   data,
   isLoading,
+  error,
+  onRetry,
   originalScore = 45,
 }: TailorWorkspaceModalProps) {
   const router = useRouter();
-  const [isClient, setIsClient] = useState(false);
   const [stepIndex, setStepIndex] = useState(0);
+  const [isDownloadingPdf, setIsDownloadingPdf] = useState(false);
 
   // Accepted bullets state: map key `${expIdx}-${bulletIdx}` -> boolean (default true)
   const [acceptedBullets, setAcceptedBullets] = useState<Record<string, boolean>>({});
 
+  // Lock background scroll while modal is open
   useEffect(() => {
-    setIsClient(true);
-  }, []);
+    if (!isOpen) return;
+    const prev = document.body.style.overflow;
+    document.body.style.overflow = 'hidden';
+    return () => {
+      document.body.style.overflow = prev;
+    };
+  }, [isOpen]);
 
   // Initialize all bullets to accepted when new data arrives
   useEffect(() => {
@@ -239,12 +251,36 @@ export function TailorWorkspaceModal({
   const handleOpenInBuilder = () => {
     if (!data) return;
     const formattedData = formatPayloadToResumeData(data, acceptedBullets);
-    localStorage.setItem('careerops_resume_data', JSON.stringify(formattedData));
+    safeSetLocal('careerops_resume_data', formattedData);
     router.push('/build');
   };
 
-  const projectedScore = data?.projectedScore ?? 94;
-  const scoreBoost = Math.max(0, projectedScore - originalScore);
+  const handleDownloadPdf = async () => {
+    if (!formattedResumeData) return;
+    setIsDownloadingPdf(true);
+    try {
+      const { pdf } = await import('@react-pdf/renderer');
+      const blob = await pdf(<ExecutiveTemplate data={formattedResumeData} />).toBlob();
+      const url = URL.createObjectURL(blob);
+      const safeName = (formattedResumeData.fullName || 'Tailored')
+        .replace(/[^a-zA-Z0-9_-]+/g, '_')
+        .replace(/^_+|_+$/g, '');
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = `Tailored_Resume_${safeName || 'ATS'}.pdf`;
+      document.body.appendChild(a);
+      a.click();
+      document.body.removeChild(a);
+      setTimeout(() => URL.revokeObjectURL(url), 5_000);
+    } catch (err) {
+      console.error('[TailorWorkspaceModal] PDF download failed:', err);
+    } finally {
+      setIsDownloadingPdf(false);
+    }
+  };
+
+  const projectedScore = data?.projectedScore ?? 0;
+  const scoreBoost = projectedScore > 0 ? Math.max(0, projectedScore - originalScore) : 0;
 
   const integratedKeywords = useMemo(() => {
     if (!data) return [];
@@ -295,24 +331,27 @@ export function TailorWorkspaceModal({
 
           {/* Modal Content Container */}
           <motion.div
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby="tailor-modal-title"
             initial={{ opacity: 0, scale: 0.95, y: 20 }}
             animate={{ opacity: 1, scale: 1, y: 0 }}
             exit={{ opacity: 0, scale: 0.95, y: 20 }}
             transition={{ type: 'spring', damping: 25, stiffness: 280 }}
-            className="relative w-full max-w-7xl h-[92vh] bg-background border border-border/80 rounded-2xl shadow-2xl flex flex-col overflow-hidden z-10"
+            className="relative w-full max-w-7xl h-[92dvh] max-h-[92dvh] bg-background border border-border/80 rounded-2xl shadow-2xl flex flex-col overflow-hidden z-10"
           >
             {/* Header Bar */}
             <div className="flex items-center justify-between border-b border-border/60 p-4 sm:p-5 bg-card/60 backdrop-blur-md shrink-0">
               <div className="flex items-center gap-3">
                 <div className="h-10 w-10 rounded-xl bg-gradient-to-br from-indigo-500/20 via-purple-500/20 to-emerald-500/20 border border-indigo-500/30 flex items-center justify-center text-primary shadow-sm">
-                  <Sparkles className="h-5 w-5 text-indigo-500 animate-pulse" />
+                  <Sparkles className="h-5 w-5 text-emerald-400" />
                 </div>
                 <div>
-                  <h2 className="text-base sm:text-lg font-bold tracking-tight flex items-center gap-2 text-foreground">
-                    ✨ Top-Grade AI Resume Strategy & Workspace
+                  <h2 id="tailor-modal-title" className="text-base sm:text-lg font-bold tracking-tight flex items-center gap-2 text-foreground">
+                    AI Resume Strategy &amp; STAR Workspace
                   </h2>
                   <p className="text-xs text-muted-foreground hidden sm:block">
-                    Interactive side-by-side STAR bullet review with real-time keyword injection toggles
+                    Interactive side-by-side STAR bullet review with PII redaction &amp; factual verification
                   </p>
                 </div>
               </div>
@@ -661,11 +700,45 @@ export function TailorWorkspaceModal({
                   )}
                 </div>
               </div>
+            ) : error ? (
+              /* Error State with Retry */
+              <div role="alert" className="flex-1 flex flex-col items-center justify-center p-8 text-center space-y-4">
+                <AlertTriangle className="h-10 w-10 text-amber-400" />
+                <div className="space-y-1 max-w-md">
+                  <h3 className="text-base font-bold text-white">Tailoring could not complete</h3>
+                  <p className="text-sm text-zinc-400">{error}</p>
+                </div>
+                {onRetry && (
+                  <button
+                    type="button"
+                    onClick={onRetry}
+                    className="inline-flex items-center gap-2 px-5 py-2.5 rounded-xl bg-emerald-500 hover:bg-emerald-400 text-zinc-950 font-bold text-sm"
+                  >
+                    <RotateCcw className="h-4 w-4" /> Retry Tailoring
+                  </button>
+                )}
+              </div>
             ) : (
               /* Empty State */
               <div className="flex-1 flex flex-col items-center justify-center py-12 text-center text-muted-foreground space-y-3">
                 <Sparkles className="h-10 w-10 text-muted-foreground/40" />
                 <p className="text-sm">No tailored data available.</p>
+              </div>
+            )}
+
+            {/* Post-LLM Factual Verification & Degraded-Mode Banner */}
+            {data && !isLoading && ((data.verificationWarnings && data.verificationWarnings.length > 0) || data.meta?.degraded) && (
+              <div role="status" className="border-t border-amber-500/30 bg-amber-500/10 px-5 py-3 text-xs text-amber-200 space-y-1 shrink-0">
+                <div className="font-semibold text-amber-300 flex items-center gap-1.5">
+                  <AlertTriangle className="h-3.5 w-3.5 shrink-0" />
+                  Verification &amp; Engine Notice
+                </div>
+                {data.meta?.degraded && data.meta.fallbackReason && (
+                  <p>{data.meta.fallbackReason}</p>
+                )}
+                {data.verificationWarnings?.map((w, idx) => (
+                  <p key={idx}>• {w}</p>
+                ))}
               </div>
             )}
 
@@ -682,38 +755,34 @@ export function TailorWorkspaceModal({
                 <div className="flex flex-col sm:flex-row items-center gap-3 w-full sm:w-auto">
                   {/* Action Button 1: Open & Edit in Builder */}
                   <button
+                    type="button"
                     onClick={handleOpenInBuilder}
-                    className="w-full sm:w-auto py-2.5 px-5 rounded-xl font-semibold bg-gradient-to-r from-indigo-600 to-blue-600 hover:from-indigo-500 hover:to-blue-500 text-white shadow-md shadow-indigo-500/20 transition-all flex items-center justify-center gap-2 text-xs sm:text-sm cursor-pointer"
+                    className="w-full sm:w-auto py-2.5 px-5 rounded-xl font-semibold bg-zinc-800 hover:bg-zinc-700 border border-zinc-700 text-white transition-all flex items-center justify-center gap-2 text-xs sm:text-sm cursor-pointer"
                   >
                     <ExternalLink className="h-4 w-4" />
-                    Open & Edit in Builder
+                    Open &amp; Edit in Builder
                   </button>
 
-                  {/* Action Button 2: Download ATS PDF */}
-                  {isClient && formattedResumeData && (
-                    <PDFDownloadLink
-                      document={<ExecutiveTemplate data={formattedResumeData} />}
-                      fileName={`Tailored_Resume_${(
-                        formattedResumeData.fullName || 'Tailored'
-                      ).replace(/\s+/g, '_')}.pdf`}
-                      className="w-full sm:w-auto py-2.5 px-5 rounded-xl font-semibold bg-gradient-to-r from-emerald-600 to-teal-600 hover:from-emerald-500 hover:to-teal-500 text-white shadow-md shadow-emerald-500/20 transition-all flex items-center justify-center gap-2 text-xs sm:text-sm cursor-pointer"
+                  {/* Action Button 2: On-Demand ATS PDF Download (no eager re-render on bullet toggle) */}
+                  {formattedResumeData && (
+                    <button
+                      type="button"
+                      onClick={handleDownloadPdf}
+                      disabled={isDownloadingPdf}
+                      className="w-full sm:w-auto py-2.5 px-5 rounded-xl font-bold bg-emerald-500 hover:bg-emerald-400 disabled:opacity-60 text-zinc-950 shadow-md shadow-emerald-500/20 transition-all flex items-center justify-center gap-2 text-xs sm:text-sm cursor-pointer"
                     >
-                      {({ loading }) => (
+                      {isDownloadingPdf ? (
                         <>
-                          {loading ? (
-                            <>
-                              <Loader2 className="h-4 w-4 animate-spin" />
-                              <span>Preparing PDF...</span>
-                            </>
-                          ) : (
-                            <>
-                              <Download className="h-4 w-4" />
-                              <span>Download ATS PDF</span>
-                            </>
-                          )}
+                          <Loader2 className="h-4 w-4 animate-spin" />
+                          <span>Generating PDF...</span>
+                        </>
+                      ) : (
+                        <>
+                          <Download className="h-4 w-4" />
+                          <span>Download ATS PDF</span>
                         </>
                       )}
-                    </PDFDownloadLink>
+                    </button>
                   )}
                 </div>
               </div>

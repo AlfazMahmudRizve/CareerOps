@@ -3,30 +3,38 @@ import { Inter } from 'next/font/google';
 import Script from 'next/script';
 import './globals.css';
 import { ThemeProvider } from './providers';
-import { Navbar } from '@/components/ui/Navbar';
-import { Footer } from '@/components/ui/Footer';
+import { ChromeShell } from '@/components/ui/ChromeShell';
 import { cn } from '@/lib/utils';
+import { safeJsonLd } from '@/lib/http';
 
-const inter = Inter({ subsets: ['latin'], variable: '--font-sans' });
+const inter = Inter({
+  subsets: ['latin'],
+  variable: '--font-sans',
+  display: 'swap',
+});
+
+const SITE_URL = (process.env.NEXT_PUBLIC_SITE_URL || 'https://careerops.whoisalfaz.me').replace(/\/$/, '');
+const GA_ID = process.env.NODE_ENV === 'production' ? process.env.NEXT_PUBLIC_GA_ID?.trim() : undefined;
 
 export const metadata: Metadata = {
-  metadataBase: new URL('https://careerops.whoisalfaz.me'),
-  title: 'Free ATS Resume Builder — CareerOps',
-  description: 'Free ATS resume builder with keyword gap analysis. Privacy-first protection helping beat ATS. Zero data retention, free for job seekers today and always.',
-  keywords: ['Free ATS Resume Builder', 'Stateless Resume Builder', 'Privacy First CV Maker', 'Algorithmic Screening', 'Resume Optimization', 'CareerOps', 'Alfaz Mahmud Rizve'],
+  metadataBase: new URL(SITE_URL),
+  title: 'Free ATS Resume Builder & Scanner — CareerOps',
+  description:
+    'Stateless ATS resume scanner and builder with calibrated keyword gap analysis, PII-redacted STAR tailoring, and zero database retention.',
   authors: [{ name: 'Alfaz Mahmud Rizve', url: 'https://whoisalfaz.me' }],
   creator: 'Alfaz Mahmud Rizve',
   openGraph: {
-    title: 'Free ATS Resume Builder — CareerOps',
-    description: 'Free ATS resume builder with keyword gap analysis. Privacy-first protection helping beat ATS. Zero data retention, free for job seekers today and always.',
-    url: 'https://careerops.whoisalfaz.me',
+    title: 'Free ATS Resume Builder & Scanner — CareerOps',
+    description:
+      'Stateless ATS resume scanner and builder with calibrated keyword gap analysis, PII-redacted STAR tailoring, and zero database retention.',
+    url: SITE_URL,
     siteName: 'CareerOps',
     images: [
       {
-        url: '/logo.png', // Fallback, update if needed
-        width: 1200,
-        height: 630,
-        alt: 'CareerOps ATS Resume Builder',
+        url: '/logo.png',
+        width: 676,
+        height: 369,
+        alt: 'CareerOps ATS Resume Builder and Scanner',
       },
     ],
     locale: 'en_US',
@@ -34,8 +42,9 @@ export const metadata: Metadata = {
   },
   twitter: {
     card: 'summary_large_image',
-    title: 'Free ATS Resume Builder — CareerOps',
-    description: 'Free ATS resume builder with keyword gap analysis. Privacy-first protection helping beat ATS. Zero data retention, free for job seekers today and always.',
+    title: 'Free ATS Resume Builder & Scanner — CareerOps',
+    description:
+      'Stateless ATS resume scanner and builder with calibrated keyword gap analysis and zero database retention.',
     creator: '@whoisalfazz',
     images: ['/logo.png'],
   },
@@ -46,6 +55,39 @@ export const metadata: Metadata = {
   },
 };
 
+const globalGraphJsonLd = {
+  '@context': 'https://schema.org',
+  '@graph': [
+    {
+      '@type': 'Organization',
+      '@id': `${SITE_URL}/#organization`,
+      name: 'CareerOps',
+      url: SITE_URL,
+      logo: {
+        '@type': 'ImageObject',
+        url: `${SITE_URL}/logo.png`,
+      },
+      founder: {
+        '@type': 'Person',
+        '@id': `${SITE_URL}/#founder`,
+        name: 'Alfaz Mahmud Rizve',
+        url: 'https://whoisalfaz.me',
+        sameAs: [
+          'https://whoisalfaz.me',
+          'https://www.linkedin.com/in/alfaz-mahmud-rizve/',
+        ],
+      },
+    },
+    {
+      '@type': 'WebSite',
+      '@id': `${SITE_URL}/#website`,
+      name: 'CareerOps',
+      url: SITE_URL,
+      publisher: { '@id': `${SITE_URL}/#organization` },
+    },
+  ],
+};
+
 export default function RootLayout({
   children,
 }: Readonly<{
@@ -54,23 +96,29 @@ export default function RootLayout({
   return (
     <html lang="en" suppressHydrationWarning>
       <body className={cn('min-h-screen bg-background font-sans antialiased flex flex-col', inter.variable)}>
-        <Script
-          strategy="afterInteractive"
-          src={`https://www.googletagmanager.com/gtag/js?id=G-7N81BS4LP5`}
-        />
-        <Script
-          id="google-analytics"
-          strategy="afterInteractive"
-          dangerouslySetInnerHTML={{
-            __html: `
-              window.dataLayer = window.dataLayer || [];
-              function gtag(){dataLayer.push(arguments);}
-              gtag('js', new Date());
-              gtag('config', 'G-7N81BS4LP5', {
-                page_path: window.location.pathname,
-              });
-            `,
-          }}
+        {GA_ID && (
+          <>
+            <Script
+              strategy="lazyOnload"
+              src={`https://www.googletagmanager.com/gtag/js?id=${GA_ID}`}
+            />
+            <Script
+              id="google-analytics"
+              strategy="lazyOnload"
+              dangerouslySetInnerHTML={{
+                __html: `
+                  window.dataLayer = window.dataLayer || [];
+                  function gtag(){dataLayer.push(arguments);}
+                  gtag('js', new Date());
+                  gtag('config', '${GA_ID}', { anonymize_ip: true });
+                `,
+              }}
+            />
+          </>
+        )}
+        <script
+          type="application/ld+json"
+          dangerouslySetInnerHTML={{ __html: safeJsonLd(globalGraphJsonLd) }}
         />
         <ThemeProvider
           attribute="class"
@@ -78,34 +126,7 @@ export default function RootLayout({
           forcedTheme="dark"
           disableTransitionOnChange
         >
-          <Navbar />
-          <script
-            type="application/ld+json"
-            dangerouslySetInnerHTML={{
-              __html: JSON.stringify({
-                "@context": "https://schema.org",
-                "@type": "SoftwareApplication",
-                "name": "CareerOps ATS Resume Builder",
-                "applicationCategory": "BusinessApplication",
-                "operatingSystem": "Web",
-                "offers": {
-                  "@type": "Offer",
-                  "price": "0.00",
-                  "priceCurrency": "USD"
-                },
-                "featureList": "ATS Resume Building, Keyword Extraction, Stateless Privacy Architecture",
-                "aggregateRating": {
-                  "@type": "AggregateRating",
-                  "ratingValue": "4.9",
-                  "ratingCount": "128"
-                }
-              })
-            }}
-          />
-          <main className="flex-1">
-            {children}
-          </main>
-          <Footer />
+          <ChromeShell>{children}</ChromeShell>
         </ThemeProvider>
       </body>
     </html>

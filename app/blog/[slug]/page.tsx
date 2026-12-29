@@ -5,6 +5,9 @@ import { Metadata } from 'next';
 import Link from 'next/link';
 import { ChevronLeft } from 'lucide-react';
 import remarkGfm from 'remark-gfm';
+import { safeJsonLd } from '@/lib/http';
+
+const SITE_URL = (process.env.NEXT_PUBLIC_SITE_URL || 'https://careerops.whoisalfaz.me').replace(/\/$/, '');
 
 export async function generateStaticParams() {
   const posts = getPosts();
@@ -17,13 +20,13 @@ export async function generateMetadata({ params }: { params: { slug: string } })
   const post = getPostBySlug(params.slug);
   if (!post) return {};
 
+  const canonicalUrl = `${SITE_URL}/blog/${params.slug}`;
+
   return {
     title: post.meta.title,
     description: post.meta.description,
     authors: [{ name: post.meta.author }],
-    alternates: {
-      canonical: `https://careerops.whoisalfaz.me/blog/${params.slug}`,
-    },
+    alternates: { canonical: canonicalUrl },
     robots: {
       index: true,
       follow: true,
@@ -38,10 +41,12 @@ export async function generateMetadata({ params }: { params: { slug: string } })
     openGraph: {
       title: post.meta.title,
       description: post.meta.description,
+      url: canonicalUrl,
+      siteName: 'CareerOps',
       type: 'article',
       publishedTime: post.meta.publishDate,
       authors: [post.meta.author],
-      images: ['/logo.png'],
+      images: [{ url: '/logo.png', width: 676, height: 369, alt: post.meta.title }],
     },
     twitter: {
       card: 'summary_large_image',
@@ -52,7 +57,6 @@ export async function generateMetadata({ params }: { params: { slug: string } })
   };
 }
 
-// Custom styled MDX components for tables and callouts
 const mdxComponents = {
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   table: (props: any) => (
@@ -61,7 +65,9 @@ const mdxComponents = {
     </div>
   ),
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
-  thead: (props: any) => <thead className="border-b border-white/10 bg-zinc-900/80 text-xs font-semibold uppercase tracking-wider text-emerald-400" {...props} />,
+  thead: (props: any) => (
+    <thead className="border-b border-white/10 bg-zinc-900/80 text-xs font-semibold uppercase tracking-wider text-emerald-400" {...props} />
+  ),
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   th: (props: any) => <th className="py-3.5 px-4 font-bold text-emerald-400" {...props} />,
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
@@ -70,63 +76,68 @@ const mdxComponents = {
 
 export default function BlogPostPage({ params }: { params: { slug: string } }) {
   const post = getPostBySlug(params.slug);
+  if (!post) notFound();
 
-  if (!post) {
-    notFound();
-  }
+  const wordCount = post.content.trim().split(/\s+/).filter(Boolean).length;
+  const computedReadMinutes = Math.max(1, Math.round(wordCount / 220));
+  const canonicalUrl = `${SITE_URL}/blog/${params.slug}`;
 
-  // E-E-A-T JSON-LD Schema
   const jsonLd = {
-    "@context": "https://schema.org",
-    "@type": "Article",
-    "headline": post.meta.title,
-    "description": post.meta.description,
-    "author": {
-      "@type": "Person",
-      "name": post.meta.author,
-      "jobTitle": post.meta.authorRole,
-      "url": "https://whoisalfaz.me"
+    '@context': 'https://schema.org',
+    '@type': 'BlogPosting',
+    '@id': `${canonicalUrl}#article`,
+    mainEntityOfPage: canonicalUrl,
+    url: canonicalUrl,
+    headline: post.meta.title,
+    description: post.meta.description,
+    image: `${SITE_URL}/logo.png`,
+    wordCount,
+    author: {
+      '@type': 'Person',
+      '@id': `${SITE_URL}/#founder`,
+      name: post.meta.author,
+      jobTitle: post.meta.authorRole,
+      url: 'https://whoisalfaz.me',
+      sameAs: [
+        'https://whoisalfaz.me',
+        'https://www.linkedin.com/in/alfaz-mahmud-rizve/',
+      ],
     },
-    "publisher": {
-      "@type": "Organization",
-      "name": "CareerOps",
-      "logo": {
-        "@type": "ImageObject",
-        "url": "https://careerops.whoisalfaz.me/logo.png"
-      }
-    },
-    "datePublished": post.meta.publishDate,
-    "dateModified": post.meta.publishDate,
+    publisher: { '@id': `${SITE_URL}/#organization` },
+    datePublished: post.meta.publishDate,
+    dateModified: '2026-12-29',
   };
 
   return (
-    <article className="max-w-4xl mx-auto py-20 px-6">
+    <article className="max-w-4xl mx-auto py-16 sm:py-20 px-6">
       <script
         type="application/ld+json"
-        dangerouslySetInnerHTML={{ __html: JSON.stringify(jsonLd) }}
+        dangerouslySetInnerHTML={{ __html: safeJsonLd(jsonLd) }}
       />
-      
+
       <div className="mb-12">
-        <Link href="/blog" className="inline-flex items-center text-sm font-medium text-zinc-400 hover:text-emerald-500 transition-colors mb-8">
+        <Link
+          href="/blog"
+          className="inline-flex items-center text-sm font-medium text-zinc-400 hover:text-emerald-400 transition-colors mb-8"
+        >
           <ChevronLeft className="w-4 h-4 mr-1" /> Back to Blog
         </Link>
-        <div className="flex items-center gap-3 text-sm text-zinc-500 font-mono mb-6">
+        <div className="flex items-center gap-3 text-sm text-zinc-400 font-mono mb-5">
           <time dateTime={post.meta.publishDate}>{post.meta.publishDate}</time>
-          <span>•</span>
-          <span>{post.meta.readingTime}</span>
+          <span>&middot;</span>
+          <span>{computedReadMinutes} min read</span>
         </div>
-        <h1 className="text-4xl md:text-5xl font-black text-white leading-tight mb-8">
+        <h1 className="text-3xl md:text-5xl font-black text-white leading-tight mb-8">
           {post.meta.title}
         </h1>
-        
-        {/* Author Bio Banner (E-E-A-T Signal) */}
+
         <div className="flex items-center gap-4 bg-zinc-900 border border-zinc-800 p-4 rounded-xl">
-          <div className="w-14 h-14 bg-emerald-500/20 rounded-full flex items-center justify-center shrink-0">
-            <span className="text-emerald-400 font-bold text-xl">{post.meta.author.charAt(0)}</span>
+          <div className="w-12 h-12 bg-emerald-500/20 rounded-full flex items-center justify-center shrink-0">
+            <span className="text-emerald-400 font-bold text-lg">{post.meta.author.charAt(0)}</span>
           </div>
           <div>
-            <p className="font-bold text-white mb-0.5 text-lg">{post.meta.author}</p>
-            <p className="text-sm text-zinc-400">{post.meta.authorRole}</p>
+            <p className="font-bold text-white text-base">{post.meta.author}</p>
+            <p className="text-xs sm:text-sm text-zinc-400">{post.meta.authorRole}</p>
           </div>
         </div>
       </div>
@@ -144,18 +155,36 @@ export default function BlogPostPage({ params }: { params: { slug: string } }) {
         />
       </div>
 
-      <div className="mt-16 pt-8 border-t border-zinc-800">
+      <section className="mt-16 pt-8 border-t border-zinc-800 space-y-6">
         <div className="bg-emerald-500/10 border border-emerald-500/20 rounded-2xl p-8 text-center">
-            <h3 className="text-2xl font-bold text-white mb-4">Want to check your resume privately?</h3>
-            <p className="text-zinc-400 mb-6">CareerOps analyzes your resume entirely in your browser. We never see your data, we never store it, and we definitely don&apos;t sell it.</p>
-            <Link 
-                href="/optimize" 
-                className="inline-block bg-emerald-500 hover:bg-emerald-400 text-zinc-950 font-bold px-8 py-4 rounded-full transition-colors"
+          <h2 className="text-2xl font-bold text-white mb-3">
+            Ready to test your resume with zero database retention?
+          </h2>
+          <p className="text-sm text-zinc-300 mb-6 max-w-xl mx-auto">
+            Run a free calibrated ATS keyword gap scan with PII-redacted STAR tailoring and single-column PDF export.
+          </p>
+          <div className="flex flex-wrap justify-center gap-3">
+            <Link
+              href="/optimize"
+              className="inline-block bg-emerald-500 hover:bg-emerald-400 text-zinc-950 font-bold px-7 py-3 rounded-xl text-sm transition-colors"
             >
-                Start Free Analysis
+              Start Free ATS Scan
             </Link>
+            <Link
+              href="/vs/jobscan-alternative"
+              className="inline-block border border-zinc-700 hover:bg-zinc-900 text-zinc-100 font-semibold px-6 py-3 rounded-xl text-sm transition-colors"
+            >
+              Compare vs. Jobscan
+            </Link>
+            <Link
+              href="/ats/workday-resume-scanner"
+              className="inline-block border border-zinc-700 hover:bg-zinc-900 text-zinc-100 font-semibold px-6 py-3 rounded-xl text-sm transition-colors"
+            >
+              Workday ATS Guide
+            </Link>
+          </div>
         </div>
-      </div>
+      </section>
     </article>
   );
 }

@@ -2,140 +2,82 @@
 
 import { useState } from 'react';
 import { ChevronDown } from 'lucide-react';
-import { motion, AnimatePresence } from 'framer-motion';
 
 const faqs = [
   {
-    question: "Is CareerOps completely free?",
-    answer: "Yes. CareerOps is currently operating as a fully free utility. You can scan your resume, identify missing ATS keywords, and export your polished resume without any paywalls."
+    question: 'Is CareerOps free to use?',
+    answer:
+      'Yes. Our calibrated ATS keyword scanner and single-column ATS resume PDF builder are free with no credit card required. Optional AI STAR tailoring includes daily free usage and supports bringing your own free Groq API key for unlimited tailoring.',
   },
   {
-    question: "What is an ATS and why does my score matter?",
-    answer: "ATS stands for Applicant Tracking System. It's the software 99% of Fortune 500 companies use to filter resumes before a human ever sees them. Over 75% of resumes are rejected by algorithms because they lack the exact keywords found in the job description. Our score tells you exactly how an ATS views your resume."
+    question: 'How does CareerOps protect my resume privacy?',
+    answer:
+      'CareerOps uses a stateless zero-database architecture. Uploaded PDFs and job descriptions are processed ephemerally in server memory during your active request and discarded—never saved to a database. When you run AI tailoring, direct contact details (email, phone, LinkedIn, portfolio URLs) are redacted into placeholders before inference and restored in your browser.',
   },
   {
-    question: "Does CareerOps use AI to rewrite my resume?",
-    answer: "Our core engine focuses on deterministic keyword extraction and structural formatting to guarantee ATS compatibility. We highlight exactly what you need to change manually, ensuring your resume remains authentic and bypasses AI-detection filters used by modern recruiters."
+    question: 'Does CareerOps use AI to rewrite my resume?',
+    answer:
+      'Core ATS keyword scanning is 100% deterministic so scores are repeatable and transparent. When you choose to open the AI STAR Tailor workspace, our LLM rewrites your existing bullets using the STAR framework and runs an automated post-generation fact verifier to flag any unverified metrics or employer names.',
   },
   {
-    question: "Is my data stored securely?",
-    answer: "Your privacy is our priority. CareerOps uses advanced LocalStorage architecture. This means your resume data never leaves your browser and is not stored on our server databases. If you clear your browser cache, your data is gone."
+    question: 'What is an ATS score and how does Workday rank resumes?',
+    answer:
+      'Applicant Tracking Systems like Workday, Greenhouse, and Lever parse resumes into structured fields and rank or filter candidates by required skills and experience relevance. A match score above 75–80% with authentic evidence of required hard skills gives recruiters an immediate signal to advance your application.',
   },
   {
-    question: "How do I share my ATS match score?",
-    answer: "Once you run a scan against a job description, you'll see a 'Share Score' button in your results dashboard. Clicking this generates a viral copy-paste snippet you can share directly to LinkedIn to show off your competitive advantage."
+    question: 'Why does CareerOps export a single-column PDF without photos?',
+    answer:
+      'Multi-column layouts, tables, graphics, and headshots often scramble reading order in legacy enterprise ATS parsers and violate US/UK/EU EEOC hiring best practices. CareerOps exports clean, linear single-column PDFs in both US Letter and A4 formats.',
   },
   {
-    question: "Does ATS read PDF files correctly?",
-    answer: "Yes, modern Applicant Tracking Systems can read PDF files perfectly, provided they are text-based and not scanned images. In fact, PDF is often preferred because it preserves your exact formatting across different devices. Our builder exports structurally compliant PDFs guaranteed to parse correctly."
+    question: 'Can CareerOps read multi-column or scanned PDF resumes?',
+    answer:
+      'Yes—our layout-aware PDF parser handles multi-column resumes cleanly. If you upload an image-only scan with no selectable text layer, CareerOps warns you immediately so you can re-export a text-based PDF before applying to an ATS.',
   },
-  {
-    question: "What ATS score is considered good or passing?",
-    answer: "Generally, an ATS match score of 80% or higher is considered a strong match and significantly increases your likelihood of passing algorithmic filters. Anything below 70% usually requires you to add more exact-match keywords from the job description."
-  },
-  {
-    question: "How do I pass the Workday ATS?",
-    answer: "Workday's ATS relies heavily on structured text parsing and strict keyword frequency matches. To format a resume for Workday, use a single-column layout, standard headers (like 'Work Experience' and 'Education'), standard bullet points without sub-nesting, and include verbatim phrases from their job listing."
-  },
-  {
-    question: "Why is a single-column resume format better for ATS?",
-    answer: "Many older ATS parsers read documents horizontally from top-left to bottom-right. When you use a two-column design, the system often jumbles the text, merging your contact info with your work experience. A single-column layout guarantees 100% accurate chronological parsing."
-  },
-  {
-    question: "Are graphics, icons, and logos ATS-friendly?",
-    answer: "No. Graphics, charts, and icons are ignored by Applicant Tracking Systems and can sometimes derail the parser, causing it to misread surrounding text. It's best to stick to clean, standard text. Let your achievements stand out, not your graphic design."
-  },
-  {
-    question: "Should I include my full address on my resume?",
-    answer: "No, a full street address is an outdated practice and poses a minor privacy risk. For modern applications and optimal ATS parsing, you only need to include your City, State, and Zip Code (e.g., 'Austin, TX')."
-  },
-  {
-    question: "Do I need a different resume for every job application?",
-    answer: "Yes, ideally. Because every job description has a unique set of hard skills, soft skills, and required keywords, submitting the exact same resume everywhere will result in low ATS match scores. CareerOps makes it easy to quickly duplicate your base resume and tweak it for specific roles."
-  }
 ];
 
 export function Faqs() {
   const [openIndex, setOpenIndex] = useState<number | null>(0);
 
-  // Generate the FAQ Schema payload
-  const faqSchema = {
-    "@context": "https://schema.org",
-    "@type": "FAQPage",
-    "mainEntity": faqs.map(faq => ({
-      "@type": "Question",
-      "name": faq.question,
-      "acceptedAnswer": {
-        "@type": "Answer",
-        "text": faq.answer
-      }
-    }))
-  };
-
   return (
-    <section className="py-24 sm:py-32 bg-muted/30">
-      {/* Inject SEO Schema */}
-      <script
-        type="application/ld+json"
-        dangerouslySetInnerHTML={{ __html: JSON.stringify(faqSchema) }}
-      />
-      
-      <div className="mx-auto max-w-7xl px-6 lg:px-8">
-        <div className="mx-auto max-w-4xl divide-y divide-border">
-          <motion.h2 
-            className="text-2xl font-bold leading-10 tracking-tight text-foreground sm:text-4xl mb-8"
-            initial={{ opacity: 0, y: 20 }}
-            whileInView={{ opacity: 1, y: 0 }}
-            viewport={{ once: true }}
-            transition={{ duration: 0.5 }}
-          >
-            Frequently Asked Questions
-          </motion.h2>
-          <dl className="mt-10 space-y-6 divide-y divide-border">
-            {faqs.map((faq, index) => (
-              <motion.div 
-                key={index} 
-                className="pt-6"
-                initial={{ opacity: 0, x: -20 }}
-                whileInView={{ opacity: 1, x: 0 }}
-                viewport={{ once: true }}
-                transition={{ duration: 0.4, delay: index * 0.08 }}
-              >
+    <section className="py-20 sm:py-28 bg-muted/20 border-t border-border/40">
+      <div className="mx-auto max-w-4xl px-6 lg:px-8">
+        <h2 className="text-2xl font-bold leading-10 tracking-tight text-white sm:text-4xl mb-8">
+          Frequently Asked Questions
+        </h2>
+        <dl className="divide-y divide-zinc-800 border-t border-zinc-800">
+          {faqs.map((faq, index) => {
+            const isOpen = index === openIndex;
+            const panelId = `faq-panel-${index}`;
+            return (
+              <div key={faq.question} className="py-5">
                 <dt>
                   <button
-                    onClick={() => setOpenIndex(index === openIndex ? null : index)}
-                    className="flex w-full items-start justify-between text-left text-foreground hover:text-primary transition-colors focus:outline-none"
+                    type="button"
+                    aria-expanded={isOpen}
+                    aria-controls={panelId}
+                    onClick={() => setOpenIndex(isOpen ? null : index)}
+                    className="flex w-full items-start justify-between text-left text-zinc-100 hover:text-emerald-400 transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-500 rounded-md py-1"
                   >
-                    <span className="text-base font-semibold leading-7">{faq.question}</span>
-                    <span className="ml-6 flex h-7 items-center">
-                      <motion.div
-                        animate={{ rotate: index === openIndex ? 180 : 0 }}
-                        transition={{ duration: 0.3 }}
-                      >
-                        <ChevronDown className="h-5 w-5 text-muted-foreground" />
-                      </motion.div>
+                    <span className="text-base font-semibold leading-7 pr-4">{faq.question}</span>
+                    <span className="ml-4 flex h-7 items-center shrink-0">
+                      <ChevronDown
+                        className={`h-5 w-5 text-zinc-400 transition-transform duration-200 ${
+                          isOpen ? 'rotate-180 text-emerald-400' : ''
+                        }`}
+                      />
                     </span>
                   </button>
                 </dt>
-                <AnimatePresence initial={false}>
-                  {index === openIndex && (
-                    <motion.dd
-                      initial={{ height: 0, opacity: 0 }}
-                      animate={{ height: 'auto', opacity: 1 }}
-                      exit={{ height: 0, opacity: 0 }}
-                      transition={{ duration: 0.3, ease: [0.25, 0.46, 0.45, 0.94] as const }}
-                      className="overflow-hidden"
-                    >
-                      <p className="mt-2 pr-12 text-base leading-7 text-muted-foreground">
-                        {faq.answer}
-                      </p>
-                    </motion.dd>
-                  )}
-                </AnimatePresence>
-              </motion.div>
-            ))}
-          </dl>
-        </div>
+                {isOpen && (
+                  <dd id={panelId} className="mt-2 pr-8">
+                    <p className="text-sm sm:text-base leading-7 text-zinc-300">{faq.answer}</p>
+                  </dd>
+                )}
+              </div>
+            );
+          })}
+        </dl>
       </div>
     </section>
   );

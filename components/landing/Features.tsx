@@ -39,6 +39,7 @@ const cardVariants = {
 export function Features() {
     return (
         <section className="container py-12 md:py-24 lg:py-32 px-4 md:px-6">
+            <h2 className="sr-only">Core Capabilities</h2>
             <motion.div 
                 className="grid gap-8 sm:grid-cols-2 lg:grid-cols-3"
                 variants={containerVariants}

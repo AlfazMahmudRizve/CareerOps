@@ -1,0 +1,20 @@
+# CareerOps
+
+> Stateless, zero-database ATS Resume Keyword Scanner, Single-Column ATS PDF Builder, and PII-Redacted AI STAR Tailor.
+
+## Core Tools
+- [ATS Resume Keyword Scanner](https://careerops.whoisalfaz.me/optimize): Upload a text-based PDF resume and paste a target job description for calibrated hard-skill gap analysis and optional PII-redacted STAR tailoring.
+- [Single-Column ATS Resume Builder](https://careerops.whoisalfaz.me/build): Build and export Workday/Greenhouse-compliant US Letter or A4 PDF resumes directly in the browser.
+- [ATS Resume Templates](https://careerops.whoisalfaz.me/templates): Curated role templates (Software Engineer, DevOps Engineer, Product Manager, Data Scientist).
+
+## Guides & Comparisons
+- [Jobscan Alternative (2026)](https://careerops.whoisalfaz.me/vs/jobscan-alternative): Feature and privacy comparison between CareerOps and Jobscan.
+- [Workday ATS Resume Scanner & Guide](https://careerops.whoisalfaz.me/ats/workday-resume-scanner): Technical guide to passing Workday linear text extraction.
+- [ATS Engineering Blog](https://careerops.whoisalfaz.me/blog): Articles on ATS algorithms and resume privacy engineering.
+
+## Privacy & Architecture
+- Zero-database stateless processing: uploaded resumes are parsed ephemerally in memory and never stored in a database.
+- PII redaction: emails, phone numbers, LinkedIn URLs, and portfolio links are tokenized before optional LLM inference and restored in the user response.
+- [Privacy Policy](https://careerops.whoisalfaz.me/privacy)
+- [Terms of Service](https://careerops.whoisalfaz.me/terms)
+- [Refund Policy](https://careerops.whoisalfaz.me/refund)

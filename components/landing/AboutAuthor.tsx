@@ -58,7 +58,7 @@ export function AboutAuthor() {
                                 viewport={{ once: true }}
                                 transition={{ delay: 0.35 + i * 0.08 }}
                             >
-                                <Link href={link.href} target={link.href.startsWith('mailto') ? undefined : '_blank'} className={`flex items-center gap-2 text-muted-foreground ${link.color} transition-colors group`}>
+                                <Link href={link.href} target={link.href.startsWith('mailto') ? undefined : '_blank'} rel={link.href.startsWith('mailto') ? undefined : 'noopener noreferrer'} className={`flex items-center gap-2 text-muted-foreground ${link.color} transition-colors group`}>
                                     <link.icon className="h-5 w-5 group-hover:scale-110 transition-transform" />
                                     <span className="text-sm font-medium">{link.label}</span>
                                 </Link>

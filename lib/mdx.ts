@@ -41,7 +41,15 @@ export function getPosts(): BlogPostMeta[] {
 }
 
 export function getPostBySlug(slug: string): BlogPost | null {
-  const filePath = path.join(contentDir, `${slug}.mdx`);
+  if (!/^[a-z0-9-]+$/i.test(slug)) {
+    return null;
+  }
+
+  const resolvedRoot = path.resolve(contentDir);
+  const filePath = path.resolve(contentDir, `${slug}.mdx`);
+  if (!filePath.startsWith(resolvedRoot + path.sep)) {
+    return null;
+  }
 
   if (!fs.existsSync(filePath)) {
     return null;

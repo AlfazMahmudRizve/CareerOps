@@ -1,134 +1,254 @@
 'use client';
 
-import { useState, useEffect, Suspense } from 'react';
+import { useState, useEffect, Suspense, useCallback } from 'react';
 import { useSearchParams } from 'next/navigation';
 import { ResumeForm, type ResumeData } from '@/components/builder/ResumeForm';
 import { ROLE_DATA } from '@/lib/role-data';
-import { Sparkles, Info } from 'lucide-react';
+import { safeGetLocal, safeSetLocal, safeRemoveLocal } from '@/lib/storage';
+import { Sparkles, X, FileText, Eye, RotateCcw } from 'lucide-react';
 import dynamic from 'next/dynamic';
-import { motion, AnimatePresence } from 'framer-motion';
 
-// Dynamically import Preview to avoid SSR issues with @react-pdf/renderer
 const ResumePreview = dynamic(
-    () => import('@/components/builder/ResumePreview').then((mod) => mod.ResumePreview),
-    { ssr: false, loading: () => <div className="flex h-full items-center justify-center p-8">Initializing Preview Engine...</div> }
+  () => import('@/components/builder/ResumePreview').then((mod) => mod.ResumePreview),
+  {
+    ssr: false,
+    loading: () => (
+      <div className="flex h-full min-h-[400px] items-center justify-center p-8 text-sm text-zinc-400">
+        Initializing ATS PDF Preview...
+      </div>
+    ),
+  },
 );
 
+const STORAGE_KEY = 'careerops_resume_data';
+
 const initialData: ResumeData = {
-    fullName: '',
-    email: '',
-    phone: '',
-    linkedin: '',
-    portfolio: '',
-    summary: '',
-    experience: [],
-    education: [],
-    projects: [],
-    certifications: [],
-    skills: '',
+  fullName: '',
+  professionalTitle: '',
+  email: '',
+  phone: '',
+  linkedin: '',
+  portfolio: '',
+  summary: '',
+  experience: [],
+  education: [],
+  projects: [],
+  certifications: [],
+  skills: '',
+  includeRegionalProfile: false,
 };
 
+function hasUserContent(d: ResumeData | null): boolean {
+  if (!d) return false;
+  return Boolean(
+    d.fullName?.trim() ||
+      d.email?.trim() ||
+      d.summary?.trim() ||
+      d.skills?.trim() ||
+      (d.experience && d.experience.length > 0),
+  );
+}
+
 function BuildContent() {
-    const searchParams = useSearchParams();
-    const roleParam = searchParams.get('role');
-    const [resumeData, setResumeData] = useState<ResumeData>(initialData);
-    const [isLoaded, setIsLoaded] = useState(false);
-    const [appliedRole, setAppliedRole] = useState<string | null>(null);
+  const searchParams = useSearchParams();
+  const roleParam = searchParams.get('role');
 
-    // Load from local storage on initial mount OR hydrate from template
-    useEffect(() => {
-        const saved = localStorage.getItem('careerops_resume_data');
-        const roleData = roleParam ? ROLE_DATA[roleParam as keyof typeof ROLE_DATA] : null;
+  const [resumeData, setResumeData] = useState<ResumeData>(initialData);
+  const [previewData, setPreviewData] = useState<ResumeData>(initialData);
+  const [formKey, setFormKey] = useState(0);
+  const [isLoaded, setIsLoaded] = useState(false);
+  const [appliedRole, setAppliedRole] = useState<string | null>(null);
+  const [pendingRoleTemplate, setPendingRoleTemplate] = useState<{
+    title: string;
+    summary: string;
+    skills: string;
+  } | null>(null);
+  const [mobilePane, setMobilePane] = useState<'edit' | 'preview'>('edit');
 
-        if (roleData && !saved) {
-            // Apply template if no existing data
-            setResumeData({
-                ...initialData,
-                fullName: 'Alfaz Mahmud Rizve', // Default placeholder for virality
-                summary: roleData.summary,
-                skills: roleData.skills,
-            });
-            setAppliedRole(roleData.title);
-        } else if (saved) {
-            try {
-                setResumeData(JSON.parse(saved));
-            } catch (e) {
-                console.error("Failed to parse resume data from local storage", e);
-            }
-        }
-        setIsLoaded(true);
-    }, [roleParam]);
+  // Hydrate once on mount or when ?role= changes
+  useEffect(() => {
+    const saved = safeGetLocal<ResumeData | null>(STORAGE_KEY, null);
+    const normalizedRoleKey = roleParam?.replace(/-resume$/i, '') || '';
+    const roleData = normalizedRoleKey
+      ? ROLE_DATA[normalizedRoleKey as keyof typeof ROLE_DATA]
+      : null;
 
-    // Save to local storage whenever data changes
-    useEffect(() => {
-        if (isLoaded) {
-            localStorage.setItem('careerops_resume_data', JSON.stringify(resumeData));
-        }
-    }, [resumeData, isLoaded]);
+    if (roleData && !hasUserContent(saved)) {
+      const hydrated: ResumeData = {
+        ...initialData,
+        professionalTitle: roleData.title,
+        summary: roleData.summary,
+        skills: roleData.skills,
+      };
+      setResumeData(hydrated);
+      setPreviewData(hydrated);
+      setAppliedRole(roleData.title);
+      setFormKey((k) => k + 1);
+    } else if (saved) {
+      const merged: ResumeData = { ...initialData, ...saved };
+      setResumeData(merged);
+      setPreviewData(merged);
+      setFormKey((k) => k + 1);
+      if (roleData) {
+        setPendingRoleTemplate(roleData);
+      }
+    }
+    setIsLoaded(true);
+  }, [roleParam]);
 
-    return (
-        <motion.div 
-            initial={{ opacity: 0, y: 20 }}
-            animate={{ opacity: 1, y: 0 }}
-            exit={{ opacity: 0, y: -20, filter: 'blur(10px)' }}
-            transition={{ duration: 0.5 }}
-            className="flex h-[calc(100vh-64px)] overflow-hidden"
+  // Debounced preview + storage sync (eliminates keystroke PDF recompilation & INP lag)
+  useEffect(() => {
+    if (!isLoaded) return;
+    const timer = setTimeout(() => {
+      safeSetLocal(STORAGE_KEY, resumeData);
+      setPreviewData(resumeData);
+    }, 550);
+    return () => clearTimeout(timer);
+  }, [resumeData, isLoaded]);
+
+  const handleApplyPendingTemplate = () => {
+    if (!pendingRoleTemplate) return;
+    const updated: ResumeData = {
+      ...resumeData,
+      professionalTitle: pendingRoleTemplate.title,
+      summary: pendingRoleTemplate.summary,
+      skills: pendingRoleTemplate.skills,
+    };
+    setResumeData(updated);
+    setPreviewData(updated);
+    setAppliedRole(pendingRoleTemplate.title);
+    setPendingRoleTemplate(null);
+    setFormKey((k) => k + 1);
+  };
+
+  const handleResetDraft = useCallback(() => {
+    safeRemoveLocal(STORAGE_KEY);
+    setResumeData(initialData);
+    setPreviewData(initialData);
+    setAppliedRole(null);
+    setPendingRoleTemplate(null);
+    setFormKey((k) => k + 1);
+  }, []);
+
+  return (
+    <div className="flex flex-col lg:flex-row lg:h-[calc(100vh-64px)] lg:overflow-hidden bg-background">
+      {/* Mobile Edit / Preview Switcher */}
+      <div className="lg:hidden sticky top-16 z-30 flex items-center gap-2 border-b border-zinc-800 bg-zinc-950/95 backdrop-blur px-4 py-2.5">
+        <button
+          type="button"
+          onClick={() => setMobilePane('edit')}
+          className={`flex-1 inline-flex items-center justify-center gap-2 py-2 rounded-lg text-xs font-semibold transition-colors ${
+            mobilePane === 'edit'
+              ? 'bg-emerald-500 text-zinc-950'
+              : 'bg-zinc-900 text-zinc-300 border border-zinc-800'
+          }`}
         >
-            {/* Left Panel: Form Editor */}
-            <div className="w-1/2 overflow-y-auto border-r border-border bg-background relative">
-                <AnimatePresence>
-                    {appliedRole && (
-                        <motion.div 
-                            initial={{ opacity: 0, x: -50 }}
-                            animate={{ opacity: 1, x: 0 }}
-                            exit={{ opacity: 0, x: -50 }}
-                            className="absolute top-4 right-4 z-50 bg-primary/10 border border-primary/20 p-3 rounded-xl backdrop-blur-md flex items-center gap-3 shadow-lg"
-                        >
-                            <div className="w-8 h-8 rounded-full bg-primary flex items-center justify-center text-primary-foreground">
-                                <Sparkles size={16} />
-                            </div>
-                            <div>
-                                <p className="text-[10px] uppercase font-bold tracking-wider text-primary">Template Applied</p>
-                                <p className="text-xs font-semibold">{appliedRole} optimization active.</p>
-                            </div>
-                            <button 
-                                onClick={() => setAppliedRole(null)}
-                                className="ml-2 hover:bg-primary/5 rounded-full p-1 group"
-                            >
-                                <Info size={14} className="text-primary opacity-50 group-hover:opacity-100" />
-                            </button>
-                        </motion.div>
-                    )}
-                </AnimatePresence>
+          <FileText className="h-3.5 w-3.5" /> Edit Resume
+        </button>
+        <button
+          type="button"
+          onClick={() => setMobilePane('preview')}
+          className={`flex-1 inline-flex items-center justify-center gap-2 py-2 rounded-lg text-xs font-semibold transition-colors ${
+            mobilePane === 'preview'
+              ? 'bg-emerald-500 text-zinc-950'
+              : 'bg-zinc-900 text-zinc-300 border border-zinc-800'
+          }`}
+        >
+          <Eye className="h-3.5 w-3.5" /> Preview &amp; Download PDF
+        </button>
+      </div>
 
-                <div className="p-6">
-                    <div className="flex items-center justify-between mb-6">
-                        <h1 className="text-2xl font-bold">Resume Editor</h1>
-                    </div>
+      {/* Left Panel: Form Editor */}
+      <div
+        className={`w-full lg:w-1/2 lg:overflow-y-auto lg:border-r border-zinc-800 bg-background ${
+          mobilePane === 'preview' ? 'hidden lg:block' : 'block'
+        }`}
+      >
+        <div className="p-4 sm:p-6 space-y-4">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <h1 className="text-2xl font-bold text-white">ATS Resume Builder</h1>
+            <button
+              type="button"
+              onClick={handleResetDraft}
+              className="inline-flex items-center gap-1.5 text-xs text-zinc-400 hover:text-zinc-200 px-2.5 py-1.5 rounded-lg border border-zinc-800 hover:bg-zinc-900 transition-colors"
+            >
+              <RotateCcw className="h-3.5 w-3.5" /> Clear Draft
+            </button>
+          </div>
 
-                    <ResumeForm
-                        defaultValues={resumeData}
-                        key={`${isLoaded}-${roleParam || 'default'}`}
-                        onChange={(data) => setResumeData(data)}
-                    />
-                </div>
+          {pendingRoleTemplate && (
+            <div className="rounded-xl border border-amber-500/30 bg-amber-500/10 p-3.5 flex flex-wrap items-center justify-between gap-3 text-xs">
+              <p className="text-amber-200">
+                Apply the <strong>{pendingRoleTemplate.title}</strong> summary &amp; skills template? Your existing summary and skills will be replaced.
+              </p>
+              <div className="flex items-center gap-2">
+                <button
+                  type="button"
+                  onClick={handleApplyPendingTemplate}
+                  className="px-3 py-1.5 rounded-lg bg-emerald-500 hover:bg-emerald-400 text-zinc-950 font-bold"
+                >
+                  Apply Template
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setPendingRoleTemplate(null)}
+                  className="px-2.5 py-1.5 rounded-lg border border-zinc-700 text-zinc-300 hover:bg-zinc-800"
+                >
+                  Keep Draft
+                </button>
+              </div>
             </div>
+          )}
 
-            {/* Right Panel: Live Preview */}
-            <div className="w-1/2 bg-muted/50">
-                <ResumePreview data={resumeData} />
+          {appliedRole && (
+            <div className="rounded-xl border border-emerald-500/30 bg-emerald-500/10 p-3 flex items-center justify-between gap-3 text-xs">
+              <div className="flex items-center gap-2.5">
+                <Sparkles className="h-4 w-4 text-emerald-400 shrink-0" />
+                <span className="text-emerald-200">
+                  <strong>{appliedRole}</strong> ATS template active. Edit any field to customize.
+                </span>
+              </div>
+              <button
+                type="button"
+                aria-label="Dismiss template notice"
+                onClick={() => setAppliedRole(null)}
+                className="p-1 text-emerald-300 hover:text-white rounded"
+              >
+                <X className="h-3.5 w-3.5" />
+              </button>
             </div>
-        </motion.div>
-    );
+          )}
+
+          <ResumeForm
+            key={formKey}
+            defaultValues={resumeData}
+            onChange={setResumeData}
+          />
+        </div>
+      </div>
+
+      {/* Right Panel: Live Preview + Standalone Download PDF */}
+      <div
+        className={`w-full lg:w-1/2 min-h-[75vh] lg:min-h-0 bg-muted/40 ${
+          mobilePane === 'edit' ? 'hidden lg:block' : 'block'
+        }`}
+      >
+        <ResumePreview data={previewData} onResetDraft={handleResetDraft} />
+      </div>
+    </div>
+  );
 }
 
 export default function BuildPage() {
-    return (
-        <>
-            <h1 className="sr-only">CareerOps ATS Resume Builder</h1>
-            <Suspense fallback={<div className="flex h-screen items-center justify-center font-mono text-primary animate-pulse">Initializing Environment...</div>}>
-                <BuildContent />
-            </Suspense>
-        </>
-    );
+  return (
+    <Suspense
+      fallback={
+        <div className="flex min-h-[60vh] items-center justify-center font-mono text-sm text-emerald-400">
+          Initializing ATS Resume Builder...
+        </div>
+      }
+    >
+      <BuildContent />
+    </Suspense>
+  );
 }

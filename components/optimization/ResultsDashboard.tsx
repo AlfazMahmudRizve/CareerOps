@@ -2,11 +2,11 @@
 
 import {
   Check, Copy, Share2, Loader2, Sparkles, Target,
-  CheckCircle2, XCircle, ArrowUpRight, ShieldCheck, Zap
+  CheckCircle2, XCircle, ArrowUpRight, ShieldCheck, Zap, AlertTriangle
 } from 'lucide-react';
-import { useState, useRef } from 'react';
-import { toPng } from 'html-to-image';
+import { useState, useRef, useEffect } from 'react';
 import { motion, AnimatePresence } from 'framer-motion';
+import type { OptimizationResult } from '@/hooks/useOptimization';
 
 const cardVariants = {
   hidden: { opacity: 0, y: 20, scale: 0.97 },
@@ -28,14 +28,16 @@ export default function ResultsDashboard({
   data,
   onTailor
 }: {
-  data: any; // eslint-disable-line @typescript-eslint/no-explicit-any
+  data: OptimizationResult;
   onTailor?: () => void;
 }) {
   const score = data?.matchScore || 0;
   const missing = data?.missingKeywords || [];
   const matched = data?.matchedKeywords || [];
+  const rewriteBullets = data?.rewriteBullets || [];
   const [copied, setCopied] = useState(false);
   const [shared, setShared] = useState(false);
+  const [shareError, setShareError] = useState(false);
   const [isGenerating, setIsGenerating] = useState(false);
   const [selectedKeyword, setSelectedKeyword] = useState<string | null>(null);
   const [copiedBullet, setCopiedBullet] = useState<number | null>(null);
@@ -43,16 +45,28 @@ export default function ResultsDashboard({
   const [filterType, setFilterType] = useState<'all' | 'missing' | 'matched'>('all');
 
   const cardRef = useRef<HTMLDivElement>(null);
+  const timersRef = useRef<ReturnType<typeof setTimeout>[]>([]);
+
+  useEffect(() => {
+    const timers = timersRef.current;
+    return () => {
+      timers.forEach(clearTimeout);
+    };
+  }, []);
+
+  const schedule = (fn: () => void, ms: number) => {
+    const id = setTimeout(fn, ms);
+    timersRef.current.push(id);
+  };
 
   const getTemplatesForKeyword = (kw: string) => [
-    `Demonstrated proficiency in ${kw} to streamline project deliverables and exceed performance targets by 20%.`,
-    `Leveraged ${kw} to foster cross-functional alignment, driving a 25% improvement in operational throughput.`,
-    `Applied advanced ${kw} methodologies to eliminate workflow bottlenecks and achieve 100% compliance.`,
-    `Mentored cross-functional team members on best practices regarding ${kw}, elevating overall department output.`,
-    `Integrated ${kw} directly into core operations, reducing turnaround time by 30%.`
+    `Applied ${kw} in production workflows to deliver [specific outcome or metric].`,
+    `Designed and maintained ${kw}-based components across [team/system scope], improving [key KPI].`,
+    `Collaborated with cross-functional stakeholders using ${kw} to ship [project or milestone].`,
   ];
 
-  // Score Color and Glow Config (WCAG AAA compliant contrast)
+  const estimatedUpside = Math.max(0, Math.min(95, score + Math.min(25, missing.length * 3)) - score);
+
   const getScoreTheme = (s: number) => {
     if (s >= 80) return {
       text: 'text-emerald-400',
@@ -60,7 +74,7 @@ export default function ResultsDashboard({
       bg: 'bg-emerald-500/10',
       glow: 'shadow-emerald-500/30',
       gradient: 'from-emerald-500 to-teal-400',
-      label: 'High ATS Pass Guarantee (Workday & Taleo Ready)',
+      label: 'Strong ATS Keyword Alignment',
       badgeClass: 'bg-emerald-500/15 text-emerald-400 border-emerald-500/30',
     };
     if (s >= 50) return {
@@ -78,28 +92,37 @@ export default function ResultsDashboard({
       bg: 'bg-rose-500/10',
       glow: 'shadow-rose-500/30',
       gradient: 'from-rose-500 to-red-600',
-      label: 'Critical ATS Screener Risk (Action Required)',
+      label: 'Low Keyword Overlap (Action Required)',
       badgeClass: 'bg-rose-500/15 text-rose-400 border-rose-500/30',
     };
   };
 
   const theme = getScoreTheme(score);
 
-  const copyFix = () => {
-    if (data?.fix) {
-      navigator.clipboard.writeText(data.fix);
+  const copyFix = async () => {
+    if (!data?.fix) return;
+    try {
+      await navigator.clipboard?.writeText(data.fix);
       setCopied(true);
-      setTimeout(() => setCopied(false), 2000);
+      schedule(() => setCopied(false), 2000);
+    } catch {
+      // clipboard unavailable
     }
   };
 
   const shareResults = async () => {
     if (!cardRef.current) return;
     setIsGenerating(true);
+    setShareError(false);
     try {
-      const text = `🚀 I just analyzed my resume with CareerOps! My ATS Match Score is ${score}/100.\n\nTest your resume for free without handing over your data: https://careerops.whoisalfaz.me`;
-      await navigator.clipboard.writeText(text);
+      const text = `I just checked my resume ATS match with CareerOps (${score}/100). Test yours free: https://careerops.whoisalfaz.me/optimize`;
+      try {
+        await navigator.clipboard?.writeText(text);
+      } catch {
+        // clipboard may be blocked in embedded iframes; still generate PNG
+      }
 
+      const { toPng } = await import('html-to-image');
       const dataUrl = await toPng(cardRef.current, { cacheBust: true, pixelRatio: 2 });
       const link = document.createElement('a');
       link.download = `CareerOps-ATS-Score-${score}.png`;
@@ -107,11 +130,11 @@ export default function ResultsDashboard({
       link.click();
 
       setShared(true);
-      setTimeout(() => setShared(false), 2000);
+      schedule(() => setShared(false), 2500);
     } catch (err) {
       console.error('Failed to generate scorecard image', err);
-      setShared(true);
-      setTimeout(() => setShared(false), 2000);
+      setShareError(true);
+      schedule(() => setShareError(false), 3000);
     } finally {
       setIsGenerating(false);
     }
@@ -121,6 +144,13 @@ export default function ResultsDashboard({
 
   return (
     <div className="space-y-6" ref={cardRef}>
+      {data.meta?.degraded && (
+        <div role="status" className="flex items-start gap-2.5 rounded-xl border border-amber-500/30 bg-amber-500/10 px-4 py-3 text-xs text-amber-200">
+          <AlertTriangle className="h-4 w-4 shrink-0 text-amber-400 mt-0.5" />
+          <span>{data.meta.fallbackReason || 'Scored with calibrated deterministic ATS engine.'}</span>
+        </div>
+      )}
+
       {/* 1. High-Impact Glass Hero Header */}
       <motion.div
         className={`relative overflow-hidden rounded-2xl border ${theme.border} bg-zinc-950/80 p-6 md:p-8 backdrop-blur-2xl shadow-2xl ${theme.glow}`}
@@ -168,7 +198,7 @@ export default function ResultsDashboard({
                 className="inline-flex cursor-pointer items-center gap-2 rounded-lg border border-white/10 bg-white/5 px-3 py-1.5 text-xs font-semibold text-zinc-300 transition-all hover:bg-white/10 hover:text-white"
               >
                 {isGenerating ? <Loader2 className="h-3.5 w-3.5 animate-spin text-emerald-400" /> : shared ? <Check className="h-3.5 w-3.5 text-emerald-400" /> : <Share2 className="h-3.5 w-3.5 text-zinc-400" />}
-                {isGenerating ? 'Rendering Scorecard...' : shared ? 'Scorecard Saved!' : 'Share Scorecard'}
+                {isGenerating ? 'Rendering...' : shareError ? 'Export Failed' : shared ? 'Scorecard Saved!' : 'Share Scorecard'}
               </motion.button>
             </div>
 
@@ -177,7 +207,7 @@ export default function ResultsDashboard({
             </p>
 
             {/* Quick Metrics Bar */}
-            <div className="grid grid-cols-3 gap-3 pt-2">
+            <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 pt-2">
               <div className="rounded-xl border border-white/10 bg-zinc-900/60 p-3 text-center">
                 <span className="block text-xs text-zinc-400 uppercase tracking-wider">Missing Terms</span>
                 <span className="text-lg font-bold text-rose-400">{missing.length}</span>
@@ -187,8 +217,10 @@ export default function ResultsDashboard({
                 <span className="text-lg font-bold text-emerald-400">{matched.length}</span>
               </div>
               <div className="rounded-xl border border-white/10 bg-zinc-900/60 p-3 text-center">
-                <span className="block text-xs text-zinc-400 uppercase tracking-wider">Tailor Boost</span>
-                <span className="text-lg font-bold text-teal-400">+35%</span>
+                <span className="block text-xs text-zinc-400 uppercase tracking-wider">Est. Upside</span>
+                <span className="text-lg font-bold text-teal-400">
+                  {estimatedUpside > 0 ? `+${estimatedUpside} pts` : 'Optimal'}
+                </span>
               </div>
             </div>
           </div>
@@ -196,8 +228,15 @@ export default function ResultsDashboard({
       </motion.div>
 
       {/* 2. Interactive Navigation Tabs */}
-      <div className="flex border-b border-zinc-800 space-x-4">
+      <div
+        role="tablist"
+        aria-label="ATS analysis views"
+        className="flex border-b border-zinc-800 space-x-4 overflow-x-auto whitespace-nowrap"
+      >
         <button
+          type="button"
+          role="tab"
+          aria-selected={activeTab === 'overview'}
           onClick={() => setActiveTab('overview')}
           className={`pb-3 text-sm font-semibold transition-all border-b-2 ${
             activeTab === 'overview'
@@ -205,9 +244,12 @@ export default function ResultsDashboard({
               : 'border-transparent text-zinc-400 hover:text-zinc-200'
           }`}
         >
-          📊 Strategic Feedback & Fixes
+          Strategic Feedback &amp; Fixes
         </button>
         <button
+          type="button"
+          role="tab"
+          aria-selected={activeTab === 'keywords'}
           onClick={() => setActiveTab('keywords')}
           className={`pb-3 text-sm font-semibold transition-all border-b-2 ${
             activeTab === 'keywords'
@@ -215,10 +257,13 @@ export default function ResultsDashboard({
               : 'border-transparent text-zinc-400 hover:text-zinc-200'
           }`}
         >
-          🔍 Keyword Matrix ({missing.length + matched.length})
+          Keyword Matrix ({missing.length + matched.length})
         </button>
         {onTailor && (
           <button
+            type="button"
+            role="tab"
+            aria-selected={activeTab === 'tailor'}
             onClick={() => setActiveTab('tailor')}
             className={`pb-3 text-sm font-semibold transition-all border-b-2 ${
               activeTab === 'tailor'
@@ -226,7 +271,7 @@ export default function ResultsDashboard({
                 : 'border-transparent text-zinc-400 hover:text-zinc-200'
             }`}
           >
-            ✨ AI Resume Tailor
+            AI Resume Tailor
           </button>
         )}
       </div>
@@ -299,6 +344,19 @@ export default function ResultsDashboard({
                 </ul>
               </div>
             </div>
+
+            {rewriteBullets.length > 0 && (
+              <div className="rounded-2xl border border-zinc-800 bg-zinc-950/70 p-5 space-y-2.5">
+                <h3 className="text-sm font-bold text-emerald-400">AI Suggested Bullet Refinements</h3>
+                <ul className="space-y-2 text-xs text-zinc-200">
+                  {rewriteBullets.map((b, idx) => (
+                    <li key={idx} className="p-2.5 rounded-lg bg-zinc-900/70 border border-zinc-800">
+                      • {b}
+                    </li>
+                  ))}
+                </ul>
+              </div>
+            )}
           </motion.div>
         )}
 
@@ -401,10 +459,16 @@ export default function ResultsDashboard({
                     >
                       <span>• {tpl}</span>
                       <button
-                        onClick={() => {
-                          navigator.clipboard.writeText(tpl);
-                          setCopiedBullet(idx);
-                          setTimeout(() => setCopiedBullet(null), 2000);
+                        type="button"
+                        aria-label={`Copy STAR bullet template ${idx + 1}`}
+                        onClick={async () => {
+                          try {
+                            await navigator.clipboard?.writeText(tpl);
+                            setCopiedBullet(idx);
+                            schedule(() => setCopiedBullet(null), 2000);
+                          } catch {
+                            // ignore
+                          }
                         }}
                         className="ml-3 text-zinc-400 hover:text-emerald-400"
                       >
@@ -418,45 +482,68 @@ export default function ResultsDashboard({
           </motion.div>
         )}
 
-        {(activeTab === 'tailor' || onTailor) && (
+        {activeTab === 'tailor' && onTailor && (
           <motion.div
             key="tailor"
             initial={{ opacity: 0, y: 10 }}
             animate={{ opacity: 1, y: 0 }}
             exit={{ opacity: 0, y: -10 }}
           >
-            {/* 4. ✨ AI Resume Tailor Action Banner */}
+            {/* 4. AI Resume Tailor Action Banner */}
             <div className="relative overflow-hidden rounded-2xl border border-emerald-500/30 bg-gradient-to-br from-zinc-950 via-zinc-900 to-zinc-950 p-6 md:p-8 backdrop-blur-2xl shadow-2xl">
               <div className="absolute -right-16 -bottom-16 h-48 w-48 rounded-full bg-emerald-500/10 blur-3xl" />
               <div className="relative z-10 flex flex-col md:flex-row md:items-center md:justify-between gap-6">
                 <div className="space-y-2 max-w-xl">
                   <span className="inline-flex items-center gap-1.5 rounded-full border border-emerald-500/30 bg-emerald-500/10 px-3 py-1 text-xs font-semibold text-emerald-400">
                     <Sparkles className="h-3.5 w-3.5" />
-                    Top-Grade AI Engine (STAR Method)
+                    PII-Redacted AI Engine (STAR Method)
                   </span>
                   <h3 className="text-xl font-bold text-white">
-                    Tailor Entire Resume to Job Description
+                    Tailor Resume to Target Job Description
                   </h3>
                   <p className="text-xs leading-relaxed text-zinc-300">
-                    Automatically rewrite experience bullets with action verbs, inject missing keywords cleanly, and boost your ATS score to 90%+ with zero false claims.
+                    Strengthen experience bullets with STAR framing, review every change side-by-side, and run our automated factual diff checker before downloading your ATS PDF.
                   </p>
                 </div>
 
-                <motion.button
+                <button
+                  type="button"
                   onClick={onTailor}
-                  whileHover={{ scale: 1.04 }}
-                  whileTap={{ scale: 0.96 }}
-                  className="inline-flex items-center justify-center gap-2.5 rounded-xl border border-emerald-400/40 bg-gradient-to-r from-emerald-500 via-teal-500 to-emerald-600 px-6 py-3.5 text-sm font-bold text-white shadow-xl shadow-emerald-500/20 hover:from-emerald-400 hover:to-teal-400 transition-all cursor-pointer"
+                  className="inline-flex items-center justify-center gap-2.5 rounded-xl bg-emerald-500 hover:bg-emerald-400 px-6 py-3.5 text-sm font-bold text-zinc-950 shadow-xl shadow-emerald-500/20 transition-colors cursor-pointer"
                 >
                   <Sparkles className="h-4 w-4" />
                   Tailor Resume with AI
                   <ArrowUpRight className="h-4 w-4" />
-                </motion.button>
+                </button>
               </div>
             </div>
           </motion.div>
         )}
       </AnimatePresence>
+
+      {/* Persistent Compact Tailor CTA when viewing Overview or Keywords */}
+      {onTailor && activeTab !== 'tailor' && (
+        <div className="rounded-2xl border border-emerald-500/30 bg-zinc-950/90 p-5 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4">
+          <div className="space-y-1">
+            <h3 className="text-sm font-bold text-white flex items-center gap-1.5">
+              <Sparkles className="h-4 w-4 text-emerald-400" />
+              Ready to close these keyword gaps?
+            </h3>
+            <p className="text-xs text-zinc-400">
+              Open the side-by-side STAR Tailor Workspace with automated PII redaction and factual verification.
+            </p>
+          </div>
+          <button
+            type="button"
+            onClick={onTailor}
+            className="inline-flex items-center justify-center gap-2 rounded-xl bg-emerald-500 hover:bg-emerald-400 px-5 py-2.5 text-xs font-bold text-zinc-950 transition-colors shrink-0"
+          >
+            <Sparkles className="h-3.5 w-3.5" />
+            Open AI Tailor
+            <ArrowUpRight className="h-3.5 w-3.5" />
+          </button>
+        </div>
+      )}
     </div>
   );
 }

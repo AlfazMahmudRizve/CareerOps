@@ -23,7 +23,7 @@ try {
 } catch (_) { /* ignore */ }
 
 // CLI arg wins, then env, then default.
-const requested = Number(process.env.PORT || process.argv[2] || 3000);
+const requested = Number(process.argv[2] || process.env.PORT || 3000);
 const host = "0.0.0.0";
 
 const tester = net.createServer();

@@ -4,7 +4,7 @@ description: "Audit privacy policies of top resume builders. Learn which platfor
 publishDate: "2026-05-15"
 author: "Alfaz Mahmud Rizve"
 authorRole: "Technical Consultant"
-readingTime: "11 min read"
+readingTime: "4 min read"
 category: "Privacy & Security"
 ---
 
@@ -24,7 +24,7 @@ This 2026 Data Privacy Audit examines how major resume building platforms handle
 
 | Resume Platform | Data Retention Policy | Account Required? | Third-Party Data Sharing | Privacy Rating |
 | :--- | :--- | :--- | :--- | :--- |
-| 🚀 **CareerOps** | **Stateless Zero Retention** *(Deleted immediately)* | ❌ No Account Needed | **Zero Data Sharing** | 🛡️ **AAA (100% Private)** |
+| **CareerOps** | **Stateless Zero-DB** *(Processed in RAM, PII-redacted for AI)* | No Account Needed | **No Database / No Brokerage** | **Stateless Privacy** |
 | 🟡 **Jobscan.co** | Retains resumes & target jobs in DB | Yes (Email Required) | Analytics & Partner Offers | ⚠️ Moderate Privacy |
 | 🔵 **Teal HQ** | Permanent cloud profile & CRM history | Yes (Email Required) | Analytics & Job Partners | ⚠️ Moderate Privacy |
 | 🔴 **Resume.io / Talent Inc.** | Retains candidate CVs in database network | Yes (Credit Card Required) | Commercial Partners & Recruiters | ❌ Low Privacy |
@@ -51,15 +51,11 @@ Free platforms that display third-party advertisements or offer "free recruiter 
 
 To eliminate data leakage risks, modern privacy-focused software uses **Stateless Zero-Retention Architecture**.
 
-```mermaid
-graph LR
-    A[Candidate PDF Upload] --> B[In-Memory Processing Node]
-    B --> C[Instant ATS Match Analysis]
-    C --> D[Session End: Memory Purged]
-    
-    style B fill:#00c853,stroke:#333,stroke-width:2px;
-    style D fill:#d50000,stroke:#333,stroke-width:2px;
-```
+**Stateless Data Flow:**
+1. **PDF Upload (HTTPS/TLS)** → In-memory layout-aware parser extracts text without touching disk or a database.
+2. **Deterministic ATS Match** → Calibrated skill & keyword gap scoring runs ephemerally in RAM.
+3. **Optional AI Tailoring (PII-Redacted)** → Direct contact details (email, phone, LinkedIn, portfolio) are tokenized before LLM inference and restored in the response.
+4. **Session Complete** → Request memory is discarded immediately; builder drafts stay strictly in your own browser `localStorage`.
 
 ### How CareerOps Enforces Zero Data Retention:
 1. **No Database Storage**: Resume text is processed purely in RAM during active API requests.
@@ -68,7 +64,7 @@ graph LR
 
 ---
 
-## 4. Frequently Asked Questions (AEO & GEO Verified)
+## 4. Frequently Asked Questions
 
 ### Do online resume builders sell candidate personal information?
 Some free resume builders and trial-based platforms share or monetize candidate profile data with recruitment partners, background check vendors, and marketing networks as outlined in their privacy policy disclosures.

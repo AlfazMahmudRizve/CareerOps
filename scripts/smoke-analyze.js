@@ -51,22 +51,17 @@ function assert(cond, msg) {
 
   test("dev server is reachable", async () => {
     const res = await http_("GET", "/");
-    assert(res.status === 200 || res.status === 404, `GET / returns ${res.status}`);
+    assert(res.status === 200, `GET / returns ${res.status}`);
   });
 
-  test("/api/parse-pdf rejects non-PDF input", async () => {
+  test("/api/parse-pdf rejects non-PDF JSON input", async () => {
     const res = await http_("POST", "/api/parse-pdf", JSON.stringify({}), { "content-type": "application/json" });
-    // Either rejects with 4xx or accepts and returns text
-    assert([200, 400, 415, 422].includes(res.status), `unexpected status ${res.status}`);
+    assert([400, 415].includes(res.status), `expected 400/415, got ${res.status}`);
   });
 
   test("/api/analyze rejects empty payload", async () => {
     const res = await http_("POST", "/api/analyze", JSON.stringify({}), { "content-type": "application/json" });
-    assert([200, 400, 422].includes(res.status), `unexpected status ${res.status}`);
-    if (res.status === 200) {
-      const json = JSON.parse(res.body || "{}");
-      assert(typeof json === "object", "returns JSON object");
-    }
+    assert(res.status === 400, `expected 400, got ${res.status}`);
   });
 
   for (const t of tests) {

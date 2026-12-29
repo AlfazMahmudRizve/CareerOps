@@ -4,8 +4,9 @@ import { Metadata } from 'next';
 import { ChevronRight } from 'lucide-react';
 
 export const metadata: Metadata = {
-  title: 'ATS Resume Optimization & Privacy Engineering Blog — CareerOps',
-  description: 'Deep dives on Applicant Tracking Systems, privacy-first software architecture, and the engineering behind resume optimization.',
+  title: 'ATS Resume & Privacy Engineering Blog | CareerOps',
+  description:
+    'Technical guides on Applicant Tracking Systems, Workday parsing, resume keyword matching, and stateless privacy-first resume architecture.',
   alternates: {
     canonical: 'https://careerops.whoisalfaz.me/blog',
   },
@@ -21,17 +22,19 @@ export const metadata: Metadata = {
     },
   },
   openGraph: {
-    title: 'ATS Resume Optimization & Privacy Engineering Blog — CareerOps',
-    description: 'Deep dives on Applicant Tracking Systems, privacy-first software architecture, and the engineering behind resume optimization.',
+    title: 'ATS Resume & Privacy Engineering Blog | CareerOps',
+    description:
+      'Technical guides on Applicant Tracking Systems, Workday parsing, resume keyword matching, and stateless privacy-first resume architecture.',
     url: 'https://careerops.whoisalfaz.me/blog',
-    siteName: 'CareerOps Blog',
-    images: ['/logo.png'],
+    siteName: 'CareerOps',
+    images: [{ url: '/logo.png', width: 676, height: 369, alt: 'CareerOps Blog' }],
     type: 'website',
   },
   twitter: {
     card: 'summary_large_image',
-    title: 'ATS Resume Optimization & Privacy Engineering Blog — CareerOps',
-    description: 'Deep dives on Applicant Tracking Systems, privacy-first software architecture, and the engineering behind resume optimization.',
+    title: 'ATS Resume & Privacy Engineering Blog | CareerOps',
+    description:
+      'Technical guides on Applicant Tracking Systems, Workday parsing, and stateless privacy-first resume engineering.',
     images: ['/logo.png'],
   },
 };
