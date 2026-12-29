@@ -59,24 +59,35 @@ export async function analyzeWithGroq(
     `<untrusted_resume>\n${resTrunc.text}\n</untrusted_resume>\n\n` +
     `Return the JSON object now.`;
 
-  const model =
+  const primaryModel =
     process.env.GROQ_ANALYZE_MODEL?.trim() ||
     process.env.GROQ_MODEL?.trim() ||
-    'llama-3.1-8b-instant';
+    'openai/gpt-oss-120b';
 
-  const raw = await groqChat(
-    [
-      { role: 'system', content: systemPrompt },
-      { role: 'user', content: userPrompt },
-    ],
-    {
-      model,
+  const messages = [
+    { role: 'system' as const, content: systemPrompt },
+    { role: 'user' as const, content: userPrompt },
+  ];
+
+  let raw: Record<string, unknown>;
+  try {
+    raw = await groqChat(messages, {
+      model: primaryModel,
+      temperature: 0.2,
+      maxTokens: 3072,
+      timeoutMs: ANALYZE_TIMEOUT_MS,
+      signal: input.signal,
+    });
+  } catch (primaryErr) {
+    if (primaryModel === 'llama-3.1-8b-instant') throw primaryErr;
+    raw = await groqChat(messages, {
+      model: 'llama-3.1-8b-instant',
       temperature: 0.2,
       maxTokens: 1536,
       timeoutMs: ANALYZE_TIMEOUT_MS,
       signal: input.signal,
-    },
-  );
+    });
+  }
 
   const cleaned = sanitizeOutput(raw, 'analyze') as GroqAnalyzeResult | null;
   if (!cleaned) {

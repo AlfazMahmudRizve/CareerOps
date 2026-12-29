@@ -48,8 +48,13 @@ export async function analyze(input: AnalyzeInput): Promise<AnalyzerResult> {
   }
 
   const raw = (process.env.ANALYZER_BACKEND ?? DEFAULT_BACKEND).toLowerCase().trim();
+  const hasGroqKey = Boolean(process.env.GROQ_API_KEY?.trim());
   const backend: AnalyzerBackend =
-    raw === 'groq' ? 'groq' : raw === 'nim' ? 'nim' : 'deterministic';
+    raw === 'groq' || (raw === 'nim' && hasGroqKey)
+      ? 'groq'
+      : raw === 'nim'
+        ? 'nim'
+        : 'deterministic';
 
   if (backend === 'groq') {
     const budget = await consumeGlobalLlmBudget();
