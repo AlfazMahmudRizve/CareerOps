@@ -1,5 +1,5 @@
 import Link from 'next/link';
-import { ArrowRight, ShieldCheck } from 'lucide-react';
+import { ArrowRight } from 'lucide-react';
 
 export function Hero() {
   return (
@@ -7,11 +7,6 @@ export function Hero() {
       <div className="pointer-events-none absolute top-[-10%] left-1/2 -translate-x-1/2 w-[560px] h-[560px] bg-emerald-500/15 blur-[120px] rounded-full -z-10" />
 
       <div className="container px-4 md:px-6 z-10 max-w-4xl">
-        <div className="inline-flex items-center gap-2 rounded-full border border-emerald-500/30 bg-emerald-500/10 px-3.5 py-1 text-xs font-semibold text-emerald-400 mb-6">
-          <ShieldCheck className="h-3.5 w-3.5" />
-          Stateless Zero-Database Architecture &middot; PII-Redacted AI
-        </div>
-
         <h1 className="text-4xl font-bold tracking-tight sm:text-5xl md:text-6xl lg:text-7xl text-white">
           Automate Your <br className="hidden sm:inline" />
           <span className="text-transparent bg-clip-text bg-gradient-to-r from-emerald-400 to-teal-300">
