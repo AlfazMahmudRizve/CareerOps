@@ -1,96 +1,84 @@
 import { groqChat } from '../groq';
-import { SYSTEM_PROMPT, assessInput, type GuardrailVerdict } from '../guardrail';
-import type { TopGradeTailoredPayload } from './top-grade';
-import type { TailorInput } from './legacy';
+import {
+  GuardrailError,
+  TAILOR_SYSTEM_PROMPT,
+  assessInput,
+  sanitizeMissingKeywords,
+} from '../guardrail';
+import { redactPii, rehydratePii } from '../pii';
+import { validateTailorPayload } from './schema';
+import { verifyTailoredFacts } from './verify';
+import type { TailorInput, TopGradeTailoredPayload } from './types';
 
-const MAX_INPUT_CHARS = 4000;
+const MAX_INPUT_CHARS = 14_000;
 
-function truncate(text: string, n: number): string {
-  if (!text) return '';
-  return text.length > n ? text.slice(0, n) : text;
+function truncate(text: string, n: number): { text: string; truncated: boolean } {
+  if (!text) return { text: '', truncated: false };
+  if (text.length <= n) return { text, truncated: false };
+  return { text: text.slice(0, n), truncated: true };
 }
 
-/**
- * Ultra-fast Groq LPU LLM-backed resume tailor.
- */
+export function buildTailorPrompts(
+  redactedResume: string,
+  jdText: string,
+  missingKeywords: string[],
+): { systemPrompt: string; userPrompt: string } {
+  const systemPrompt =
+    TAILOR_SYSTEM_PROMPT +
+    '\n\nYou are an elite ATS Resume Tailor. Tailor the candidate\'s real resume against the target job description using crisp STAR-format bullets.\n\n' +
+    'CRITICAL TAILORING & FACTUAL INTEGRITY RULES:\n' +
+    '1. STRICT FACT PRESERVATION: NEVER invent companies, degrees, schools, dates, job titles, skills, or metrics. Keep redacted contact tokens ([[EMAIL_1]], [[PHONE_1]], [[LINKEDIN_1]], [[URL_1]]) verbatim.\n' +
+    '2. NO DUMMY PLACEHOLDERS: Never output fake names, emails, phones, or generic filler bullets.\n' +
+    '3. STAR BULLETS: Strengthen existing work achievements with action verbs and authentic context while naturally integrating ONLY missing JD keywords the candidate demonstrably aligns with.\n' +
+    '4. NEVER prepend bullet glyphs (•, -, *) inside bullet strings.\n' +
+    '5. OUTPUT FORMAT: Return valid JSON matching this exact schema:\n' +
+    '{\n' +
+    '  "personal": { "fullName": string, "email": string, "phone": string, "linkedin": string, "portfolio": string },\n' +
+    '  "summary": string (<=500 chars),\n' +
+    '  "originalSummary": string,\n' +
+    '  "experience": [{ "company": string, "role": string, "startDate": string, "endDate": string, "originalBullets": string[], "bullets": string[] }],\n' +
+    '  "education": [{ "school": string, "degree": string, "startDate": string, "endDate": string, "details": string }],\n' +
+    '  "projects": [{ "title": string, "techStack": string, "link": string, "originalBullets": string[], "bullets": string[] }],\n' +
+    '  "skills": { "technical": string[], "tools": string[], "soft": string[] },\n' +
+    '  "projectedScore": integer (0-100),\n' +
+    '  "keywordMapping": [{ "keyword": string, "location": string }],\n' +
+    '  "integratedKeywords": string[]\n' +
+    '}\n' +
+    'No prose or markdown outside the JSON object.';
+
+  const userPrompt =
+    `Tailor the candidate's resume for the target job description.\n\n` +
+    `<untrusted_jd>\n${jdText}\n</untrusted_jd>\n\n` +
+    `<missing_keywords>\n${JSON.stringify(missingKeywords)}\n</missing_keywords>\n\n` +
+    `<untrusted_resume>\n${redactedResume}\n</untrusted_resume>\n\n` +
+    `Return the tailored JSON object now.`;
+
+  return { systemPrompt, userPrompt };
+}
+
 export async function tailorWithGroq(input: TailorInput): Promise<TopGradeTailoredPayload> {
-  const verdict: GuardrailVerdict = assessInput({
+  const verdict = assessInput({
     resumeText: input.resumeText ?? '',
     jdText: input.jdText ?? '',
   });
-
   if (!verdict.allowed || !verdict.sanitized) {
-    const reason = verdict.reason ?? 'input not allowed';
-    throw new Error(`GUARDRAIL_BLOCKED: ${reason}`);
+    throw new GuardrailError(verdict.reason ?? 'input not allowed');
   }
 
-  const resumeText = truncate(verdict.sanitized.resumeText, MAX_INPUT_CHARS);
-  const jdText = truncate(verdict.sanitized.jdText, MAX_INPUT_CHARS);
-  const missingKeywordsStr = input.missingKeywords ? JSON.stringify(input.missingKeywords) : '[]';
+  const kwCheck = sanitizeMissingKeywords(input.missingKeywords);
+  if (kwCheck.blocked) {
+    throw new GuardrailError('Missing keywords contain disallowed instructions.');
+  }
 
-  const systemPrompt = SYSTEM_PROMPT + '\n\n' +
-    'You are an elite Top-Grade ATS Resume Tailor. Your mission is to tailor the candidate\'s real resume ' +
-    'against the target job description using STAR-format bullet points.\n\n' +
-    'CRITICAL TAILORING & FACTUAL INTEGRITY RULES:\n' +
-    '1. STRICT CANDIDATE FACT PRESERVATION: NEVER invent companies, degrees, schools, employment dates, job titles, or contact details. Keep candidate\'s real name, email, phone, linkedin, portfolio, and company history.\n' +
-    '2. NO DUMMY PLACEHOLDERS: Do NOT output placeholder text like "john@example.com", "+1 234 567 890", "Sales Representative", "Showroom Operations", or "Remote / On-site". Use the candidate\'s exact contact details and company names.\n' +
-    '3. STAR BULLET TAILORING: Rewrite the candidate\'s existing work experience bullet points using the STAR method (Action Verb + Context/Task + Metric/Impact) while naturally weaving missing JD keywords into their real achievements.\n' +
-    '4. OUTPUT FORMAT: You MUST return valid JSON conforming strictly to this exact schema:\n' +
-    '{\n' +
-    '  "personal": {\n' +
-    '    "fullName": string,\n' +
-    '    "email": string,\n' +
-    '    "phone": string,\n' +
-    '    "linkedin": string,\n' +
-    '    "portfolio": string\n' +
-    '  },\n' +
-    '  "summary": string (tailored summary <=500 chars),\n' +
-    '  "originalSummary": string (candidate original summary),\n' +
-    '  "experience": [\n' +
-    '    {\n' +
-    '      "company": string,\n' +
-    '      "role": string,\n' +
-    '      "startDate": string,\n' +
-    '      "endDate": string,\n' +
-    '      "originalBullets": string[],\n' +
-    '      "bullets": string[]\n' +
-    '    }\n' +
-    '  ],\n' +
-    '  "education": [\n' +
-    '    {\n' +
-    '      "school": string,\n' +
-    '      "degree": string,\n' +
-    '      "startDate": string,\n' +
-    '      "endDate": string,\n' +
-    '      "details": string\n' +
-    '    }\n' +
-    '  ],\n' +
-    '  "projects": [\n' +
-    '    {\n' +
-    '      "title": string,\n' +
-    '      "techStack": string,\n' +
-    '      "link": string,\n' +
-    '      "originalBullets": string[],\n' +
-    '      "bullets": string[]\n' +
-    '    }\n' +
-    '  ],\n' +
-    '  "skills": {\n' +
-    '    "technical": string[],\n' +
-    '    "tools": string[],\n' +
-    '    "soft": string[]\n' +
-    '  },\n' +
-    '  "projectedScore": integer (80-98),\n' +
-    '  "keywordMapping": [{"keyword": string, "location": string}],\n' +
-    '  "integratedKeywords": string[]\n' +
-    '}\n' +
-    'No markdown surrounding or prose explanations outside the JSON object.';
+  const pii = redactPii(verdict.sanitized.resumeText);
+  const resTrunc = truncate(pii.redactedText, MAX_INPUT_CHARS);
+  const jdTrunc = truncate(verdict.sanitized.jdText, MAX_INPUT_CHARS);
 
-  const userPrompt =
-    `Tailor this candidate's resume for the target job description.\n\n` +
-    `TARGET JOB DESCRIPTION:\n"""${jdText}"""\n\n` +
-    `IDENTIFIED MISSING KEYWORDS:\n${missingKeywordsStr}\n\n` +
-    `CANDIDATE RESUME:\n"""${resumeText}"""\n\n` +
-    `Return the tailored JSON object now.`;
+  const { systemPrompt, userPrompt } = buildTailorPrompts(
+    resTrunc.text,
+    jdTrunc.text,
+    kwCheck.keywords,
+  );
 
   const raw = await groqChat(
     [
@@ -98,12 +86,46 @@ export async function tailorWithGroq(input: TailorInput): Promise<TopGradeTailor
       { role: 'user', content: userPrompt },
     ],
     {
+      apiKey: input.userGroqApiKey,
       model: process.env.GROQ_MODEL || 'llama-3.3-70b-versatile',
       temperature: 0.2,
       maxTokens: 3072,
-      timeoutMs: 25_000,
-    }
+      timeoutMs: 20_000,
+      signal: input.signal,
+    },
   );
 
-  return raw as unknown as TopGradeTailoredPayload;
+  const rehydrated = rehydratePii(raw, pii.replacements);
+  const validated = validateTailorPayload(rehydrated);
+  if (!validated) {
+    throw new Error('Groq tailor payload failed schema validation');
+  }
+
+  // Backfill contact fields from deterministic PII extractor if the LLM omitted them
+  if (!validated.personal.email && pii.extractedContact.email) {
+    validated.personal.email = pii.extractedContact.email;
+  }
+  if (!validated.personal.phone && pii.extractedContact.phone) {
+    validated.personal.phone = pii.extractedContact.phone;
+  }
+  if (!validated.personal.linkedin && pii.extractedContact.linkedin) {
+    validated.personal.linkedin = pii.extractedContact.linkedin;
+  }
+  if (!validated.personal.portfolio && pii.extractedContact.portfolio) {
+    validated.personal.portfolio = pii.extractedContact.portfolio;
+  }
+
+  const verificationWarnings = verifyTailoredFacts(validated, verdict.sanitized.resumeText);
+
+  return {
+    ...validated,
+    verificationWarnings,
+    meta: {
+      engine: 'groq',
+      degraded: false,
+      truncated: resTrunc.truncated || jdTrunc.truncated,
+      piiRedacted: pii.replacements.size > 0,
+      byok: Boolean(input.userGroqApiKey),
+    },
+  };
 }

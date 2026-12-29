@@ -1,143 +1,299 @@
 import nlp from 'compromise';
 import type { AnalyzerResult } from './index';
 
-/**
- * Legacy keyword-based resume/JD analyzer.
- *
- * This logic was extracted verbatim from `app/api/analyze/route.ts` and
- * preserves the original behavior (compromise-based keyword extraction,
- * fuzzy matching, +15 heuristic bump, feedback/fix string assembly).
- *
- * It is intentionally side-effect free: no network calls, no API keys.
- * The async signature mirrors `analyzeWithNim` so callers can swap
- * backends via the dispatcher without changing call sites.
- */
 export type LegacyInput = {
-    resumeText: string;
-    jdText: string;
+  resumeText: string;
+  jdText: string;
 };
 
-/**
- * Result shape returned by the legacy analyzer. Matches the fields
- * previously emitted from `app/api/analyze/route.ts` that the frontend
- * actually consumes.
- */
 export type LegacyResult = AnalyzerResult;
 
 /**
- * Run the legacy keyword-based match.
- *
- * @param input Resume + job description text.
- * @returns Score, matched/missing keywords, and human-readable feedback.
+ * Curated high-signal technical, data, product, cloud, and business skills
+ * including 1–3 char skills that naive length filters drop (C, R, Go, C#, AI, ML, AWS, SQL, K8s).
+ */
+const CANONICAL_SKILLS: readonly string[] = [
+  // Languages & Core
+  'c', 'c++', 'c#', 'go', 'golang', 'rust', 'java', 'javascript', 'typescript',
+  'python', 'ruby', 'php', 'swift', 'kotlin', 'scala', 'r', 'sql', 'nosql',
+  'bash', 'shell', 'powershell', 'html', 'css', 'sass', 'graphql', 'rest',
+  // Frontend & Mobile
+  'react', 'next.js', 'vue', 'nuxt', 'angular', 'svelte', 'tailwind css',
+  'redux', 'zustand', 'webpack', 'vite', 'react native', 'flutter', 'ios',
+  'android', 'accessibility', 'wcag', 'figma', 'ui', 'ux', 'ui/ux',
+  // Backend & APIs
+  'node.js', 'express', 'nestjs', 'fastapi', 'django', 'flask', 'spring boot',
+  '.net', 'asp.net', 'rails', 'laravel', 'grpc', 'microservices', 'webhooks',
+  'oauth', 'jwt', 'sso', 'websockets', 'api', 'openapi',
+  // Databases & Messaging
+  'postgresql', 'mysql', 'mongodb', 'redis', 'elasticsearch', 'dynamodb',
+  'snowflake', 'bigquery', 'redshift', 'cassandra', 'sqlite', 'prisma',
+  'supabase', 'firebase', 'kafka', 'rabbitmq', 'sqs', 'sns',
+  // Cloud, DevOps & SRE
+  'aws', 'gcp', 'azure', 'docker', 'kubernetes', 'terraform', 'ansible',
+  'helm', 'jenkins', 'github actions', 'gitlab ci', 'ci/cd', 'linux', 'nginx',
+  'cloudflare', 'vercel', 'datadog', 'prometheus', 'grafana', 'sentry', 'sre',
+  'iam', 'vpc', 'eks', 'ecs', 'rds', 's3', 'lambda', 'devops', 'git',
+  // AI, ML & Data
+  'ai', 'ml', 'machine learning', 'deep learning', 'nlp', 'llm', 'rag',
+  'pytorch', 'tensorflow', 'scikit-learn', 'pandas', 'numpy', 'spark',
+  'airflow', 'dbt', 'etl', 'elt', 'tableau', 'power bi', 'looker',
+  'excel', 'data modeling', 'a/b testing', 'statistics', 'langchain',
+  // Product, Marketing, Sales & RevOps
+  'agile', 'scrum', 'kanban', 'jira', 'confluence', 'product management',
+  'roadmap', 'okr', 'kpi', 'roi', 'b2b', 'b2c', 'saas', 'crm', 'salesforce',
+  'hubspot', 'revops', 'seo', 'sem', 'google analytics', 'ga4', 'gtm',
+  'copywriting', 'lifecycle marketing', 'email marketing', 'stripe', 'erp',
+  'sap', 'workday', 'n8n', 'zapier', 'make', 'automation',
+  // QA & Security
+  'qa', 'tdd', 'bdd', 'jest', 'vitest', 'cypress', 'playwright', 'selenium',
+  'soc 2', 'gdpr', 'hipaa', 'owasp', 'penetration testing', 'devsecops',
+];
+
+/** Canonical synonym map so e.g. "k8s" matches "kubernetes" and "postgres" matches "postgresql". */
+const SKILL_SYNONYMS: Record<string, string> = {
+  golang: 'go',
+  js: 'javascript',
+  ts: 'typescript',
+  py: 'python',
+  reactjs: 'react',
+  'react.js': 'react',
+  nextjs: 'next.js',
+  nodejs: 'node.js',
+  vuejs: 'vue',
+  'vue.js': 'vue',
+  tailwind: 'tailwind css',
+  tailwindcss: 'tailwind css',
+  postgres: 'postgresql',
+  psql: 'postgresql',
+  mongo: 'mongodb',
+  k8s: 'kubernetes',
+  'amazon web services': 'aws',
+  'google cloud': 'gcp',
+  'google cloud platform': 'gcp',
+  'microsoft azure': 'azure',
+  cicd: 'ci/cd',
+  'ci-cd': 'ci/cd',
+  'continuous integration': 'ci/cd',
+  'continuous deployment': 'ci/cd',
+  'rest api': 'rest',
+  restful: 'rest',
+  'restful api': 'rest',
+  gql: 'graphql',
+  'artificial intelligence': 'ai',
+  'machine learning': 'ml',
+  'large language models': 'llm',
+  'large language model': 'llm',
+  'retrieval augmented generation': 'rag',
+  'powerbi': 'power bi',
+  'github action': 'github actions',
+  'gh actions': 'github actions',
+  'spring': 'spring boot',
+  'dotnet': '.net',
+  'csharp': 'c#',
+  'cpp': 'c++',
+  'ab testing': 'a/b testing',
+  'soc2': 'soc 2',
+  'ui ux': 'ui/ux',
+};
+
+const NOISE_WORDS = new Set([
+  'experience', 'year', 'years', 'work', 'working', 'job', 'team', 'teams',
+  'company', 'role', 'roles', 'project', 'projects', 'skill', 'skills',
+  'business', 'process', 'manager', 'time', 'candidate', 'candidates',
+  'applicant', 'applicants', 'degree', 'opportunity', 'opportunities',
+  'part', 'requirement', 'requirements', 'qualification', 'qualifications',
+  'knowledge', 'system', 'systems', 'excellence', 'responsibilities',
+  'responsibility', 'description', 'overview', 'summary', 'ability',
+  'environment', 'culture', 'benefits', 'salary', 'equal', 'employer',
+  'diversity', 'inclusion', 'status', 'gender', 'religion', 'disability',
+  'veteran', 'location', 'remote', 'hybrid', 'onsite', 'office', 'position',
+  'people', 'person', 'world', 'mission', 'vision', 'values', 'day', 'week',
+  'month', 'solution', 'solutions', 'service', 'services', 'product',
+  'products', 'client', 'clients', 'customer', 'customers', 'user', 'users',
+  'strong', 'excellent', 'great', 'good', 'best', 'high', 'new', 'plus',
+  'preferred', 'required', 'must', 'should', 'nice', 'bonus', 'looking',
+  'ideal', 'join', 'help', 'build', 'create', 'drive', 'support', 'ensure',
+  'collaborate', 'communicate', 'communication', 'organization', 'growth',
+]);
+
+function escapeRegex(s: string): string {
+  return s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+}
+
+/**
+ * Exact token-boundary match that safely handles C++, C#, .NET, Node.js, CI/CD, UI/UX
+ * without ever matching "java" inside "javascript" or "art" inside "partner".
+ */
+export function hasTokenMatch(textLower: string, term: string): boolean {
+  const escaped = escapeRegex(term.toLowerCase());
+  const re = new RegExp(`(?:^|[^a-z0-9_+#.])${escaped}(?:$|[^a-z0-9_+#.])`, 'i');
+  return re.test(textLower);
+}
+
+function canonicalizeSkill(raw: string): string {
+  const lower = raw.toLowerCase().trim();
+  return SKILL_SYNONYMS[lower] ?? lower;
+}
+
+/**
+ * Prioritize requirements/skills sections of long JDs over EEO/company overview boilerplate.
+ */
+function prioritizeJdText(jdText: string): string {
+  const reqMatch = jdText.match(
+    /(?:requirements|qualifications|what\s+you(?:'ll|\s+will)\s+(?:bring|need)|must\s+have|skills\s*(?:&|and)\s*experience|technical\s+skills|who\s+you\s+are)[\s\S]*/i,
+  );
+  if (reqMatch && reqMatch[0].length >= 150) {
+    // Strip trailing EEO boilerplate if present
+    const trimmed = reqMatch[0].replace(
+      /(?:equal\s+opportunity\s+employer|we\s+are\s+an\s+equal\s+opportunity|e-?verify|reasonable\s+accommodations)[\s\S]*/i,
+      '',
+    );
+    if (trimmed.length >= 120) return trimmed;
+  }
+  return jdText;
+}
+
+function extractCanonicalSkills(text: string): Set<string> {
+  const lower = text.toLowerCase();
+  const found = new Set<string>();
+
+  for (const skill of CANONICAL_SKILLS) {
+    if (hasTokenMatch(lower, skill)) {
+      found.add(canonicalizeSkill(skill));
+    }
+  }
+  for (const [alias, canonical] of Object.entries(SKILL_SYNONYMS)) {
+    if (hasTokenMatch(lower, alias)) {
+      found.add(canonical);
+    }
+  }
+  return found;
+}
+
+function extractDomainPhrases(text: string, exclude: Set<string>): string[] {
+  const doc = nlp(text);
+  const rawPhrases: string[] = [
+    ...(doc.topics().out('array') as string[]),
+    ...(doc.nouns().out('array') as string[]),
+  ];
+
+  const freq = new Map<string, number>();
+
+  for (const phrase of rawPhrases) {
+    const cleaned = phrase
+      .toLowerCase()
+      .replace(/^[^a-z0-9+#.]+|[^a-z0-9+#.]+$/g, '')
+      .replace(/\s+/g, ' ')
+      .trim();
+
+    if (!cleaned || cleaned.length < 3 || cleaned.length > 36) continue;
+    if (/^\d+$/.test(cleaned)) continue;
+    const words = cleaned.split(' ');
+    if (words.length > 3) continue;
+    if (words.every((w) => NOISE_WORDS.has(w) || w.length < 3)) continue;
+    if (NOISE_WORDS.has(cleaned)) continue;
+
+    const canonical = canonicalizeSkill(cleaned);
+    if (exclude.has(canonical)) continue;
+
+    freq.set(canonical, (freq.get(canonical) ?? 0) + 1);
+  }
+
+  // Sort by frequency descending so repeated JD domain concepts rank above one-off nouns
+  return Array.from(freq.entries())
+    .sort((a, b) => b[1] - a[1])
+    .map(([term]) => term)
+    .slice(0, 25);
+}
+
+/**
+ * Calibrated deterministic ATS analyzer ($0 marginal cost, zero LLM dependency).
+ * Uses curated skill taxonomy + synonym canonicalization + exact token boundaries
+ * + section-prioritized JD extraction. No artificial +15 score inflation.
  */
 export async function analyzeLegacy(input: LegacyInput): Promise<LegacyResult> {
-    const { resumeText, jdText } = input;
+  const { resumeText, jdText } = input;
+  if (!resumeText || !jdText) {
+    throw new Error('Missing resumeText or jdText');
+  }
 
-    if (!resumeText || !jdText) {
-        throw new Error('Missing resumeText or jdText');
+  const prioritizedJd = prioritizeJdText(jdText);
+  const jdSkills = extractCanonicalSkills(jdText);
+  const resumeSkills = extractCanonicalSkills(resumeText);
+  const resumeLower = resumeText.toLowerCase();
+
+  // Extract additional domain phrases from prioritized JD (beyond curated skills)
+  const jdDomainPhrases = extractDomainPhrases(prioritizedJd, jdSkills);
+
+  const matchedSkills: string[] = [];
+  const missingSkills: string[] = [];
+
+  for (const skill of jdSkills) {
+    if (resumeSkills.has(skill) || hasTokenMatch(resumeLower, skill)) {
+      matchedSkills.push(skill);
+    } else {
+      missingSkills.push(skill);
     }
+  }
 
-    // Helper to extract meaningful keywords using compromise
-    const extractKeywords = (text: string) => {
-        const doc = nlp(text);
+  const matchedPhrases: string[] = [];
+  const missingPhrases: string[] = [];
 
-        // Extract Topics and Nouns
-        const topics = doc.topics().out('array');
-        const nouns = doc.nouns().out('array');
+  for (const phrase of jdDomainPhrases) {
+    if (hasTokenMatch(resumeLower, phrase)) {
+      matchedPhrases.push(phrase);
+    } else {
+      missingPhrases.push(phrase);
+    }
+  }
 
-        // Combine and normalize
-        const combined = [...topics, ...nouns];
-        const unique = new Set<string>();
+  // Weighted calibrated score: 75% curated hard/business skills + 25% domain phrases
+  const skillRatio =
+    jdSkills.size > 0 ? matchedSkills.length / jdSkills.size : null;
+  const phraseRatio =
+    jdDomainPhrases.length > 0
+      ? matchedPhrases.length / jdDomainPhrases.length
+      : null;
 
-        // Small dynamic stopword filter
-        const noise = new Set(['experience', 'year', 'work', 'job', 'team', 'company', 'role', 'project', 'skill', 'business', 'process', 'manager', 'time', 'candidate', 'applicant', 'degree', 'opportunity', 'part', 'requirement', 'knowledge', 'system', 'fosters', 'engaging', 'excellence', 'lesson', 'lessons', 'responsibilities', 'responsibility', 'description', 'overview', 'summary']);
+  let rawRatio = 0;
+  if (skillRatio !== null && phraseRatio !== null) {
+    rawRatio = skillRatio * 0.75 + phraseRatio * 0.25;
+  } else if (skillRatio !== null) {
+    rawRatio = skillRatio;
+  } else if (phraseRatio !== null) {
+    rawRatio = phraseRatio;
+  }
 
-        combined.forEach((phrase: string) => {
-            // Remove punctuation and normalize
-            const cleaned = phrase.toLowerCase().replace(/[.,!?;:()]/g, '').trim();
+  const matchScore = Math.max(0, Math.min(100, Math.round(rawRatio * 100)));
 
-            // If it's a multi-word phrase, we might want to keep it OR split it
-            // For skills, multi-word is often good (e.g. "Google Classroom")
-            if (cleaned.length > 2 && !noise.has(cleaned) && !/^\d+$/.test(cleaned)) {
-                unique.add(cleaned);
-            }
+  const matchedKeywords = [...matchedSkills, ...matchedPhrases].slice(0, 40);
+  const missingKeywords = [...missingSkills, ...missingPhrases].slice(0, 40);
+  const totalEvaluated = matchedKeywords.length + missingKeywords.length;
 
-            // Also split by spaces to get individual words as backups
-            const words = cleaned.split(/\s+/);
-            if (words.length > 1) {
-                words.forEach(word => {
-                    if (word.length > 3 && !noise.has(word) && !/^\d+$/.test(word)) {
-                        unique.add(word);
-                    }
-                });
-            }
-        });
+  const feedback =
+    totalEvaluated > 0
+      ? `Evaluated ${totalEvaluated} target terms from the job description (${jdSkills.size} hard/role skills, ${jdDomainPhrases.length} domain terms). Your resume matches ${matchedKeywords.length} of ${totalEvaluated} terms.${
+          missingKeywords.length > 0
+            ? ' Add verified missing skills to your Summary and Experience bullets.'
+            : ' Strong keyword alignment detected across required skills.'
+        }`
+      : 'No distinct technical or role keywords were extracted from the job description. Paste the full Responsibilities and Qualifications sections for an accurate ATS score.';
 
-        return Array.from(unique);
-    };
+  const fix =
+    missingKeywords.length > 0
+      ? `Prioritize adding authentic evidence for these top missing terms: ${missingKeywords.slice(0, 6).join(', ')}.`
+      : 'Your keyword coverage is strong. Focus on adding quantified outcomes (metrics, scale, revenue, or latency improvements) to your recent bullets.';
 
-    // Extract Keywords
-    const jdKeywords = extractKeywords(jdText);
-    const resumeKeywords = extractKeywords(resumeText);
-
-    const resumeKeywordArray: string[] = Array.from(new Set(resumeKeywords));
-
-    // Calculate Match
-    const matchedKeywords: string[] = [];
-    const missingKeywords: string[] = [];
-
-    jdKeywords.forEach(kw => {
-        // Fuzzy match: check if the exact word exists, or if a partial match exists
-        // This prevents "JavaScript" vs "javascript" vs "java script" issues
-        let isMatched = false;
-        for (const rk of resumeKeywordArray) {
-            if (rk.includes(kw) || kw.includes(rk)) {
-                isMatched = true;
-                break;
-            }
-        }
-
-        if (isMatched) {
-            matchedKeywords.push(kw);
-        } else {
-            missingKeywords.push(kw);
-        }
-    });
-
-    // Deduplicate output arrays
-    const finalMissing = Array.from(new Set(missingKeywords));
-    const finalMatched = Array.from(new Set(matchedKeywords));
-
-    // Limit the number of JD keywords evaluated to avoid diluting the score too much
-    // with every single noun in a 3-page JD
-    const importantJdKeywords = jdKeywords.slice(0, 50);
-    const totalJDKeywords = importantJdKeywords.length || 1; // Prevent division by zero
-
-    let localMatchCount = 0;
-    importantJdKeywords.forEach(kw => {
-        for (const rk of resumeKeywordArray) {
-            if (rk.includes(kw) || kw.includes(rk)) {
-                localMatchCount++;
-                break;
-            }
-        }
-    });
-
-    const rawScore = Math.floor((localMatchCount / totalJDKeywords) * 100);
-
-    // Add a heuristic bump since raw keywords aren't perfect
-    const matchScore = Math.min(100, Math.max(0, rawScore + 15));
-
-    const result: LegacyResult = {
-        matchScore: matchScore,
-        missingKeywords: finalMissing.length > 0 ? finalMissing : [],
-        matchedKeywords: finalMatched.length > 0 ? finalMatched : [],
-        feedback: `Analyzed core concepts from your resume against ${totalJDKeywords} key requirements. Your resume perfectly matches or aligns with ${finalMatched.length} core terms. ${finalMissing.length > 0
-            ? 'Consider adding the highlighted missing keywords to improve your ATS score.'
-            : 'Great job! No major keyword gaps detected.'
-            }`,
-        fix: finalMissing.length > 0 ? `I recommend updating your Summary or Experience bullet points to naturally include concepts like: ${finalMissing.slice(0, 5).join(', ')}` : '',
-    };
-
-    return result;
+  return {
+    matchScore,
+    matchedKeywords,
+    missingKeywords,
+    feedback,
+    fix,
+    meta: {
+      engine: 'legacy',
+      degraded: false,
+    },
+  };
 }
