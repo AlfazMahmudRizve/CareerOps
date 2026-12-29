@@ -80,20 +80,33 @@ export async function tailorWithGroq(input: TailorInput): Promise<TopGradeTailor
     kwCheck.keywords,
   );
 
-  const raw = await groqChat(
-    [
-      { role: 'system', content: systemPrompt },
-      { role: 'user', content: userPrompt },
-    ],
-    {
+  const primaryModel = process.env.GROQ_MODEL?.trim() || 'openai/gpt-oss-120b';
+  const messages = [
+    { role: 'system' as const, content: systemPrompt },
+    { role: 'user' as const, content: userPrompt },
+  ];
+
+  let raw: Record<string, unknown>;
+  try {
+    raw = await groqChat(messages, {
       apiKey: input.userGroqApiKey,
-      model: process.env.GROQ_MODEL || 'llama-3.3-70b-versatile',
+      model: primaryModel,
       temperature: 0.2,
-      maxTokens: 3072,
+      maxTokens: 4096,
       timeoutMs: 20_000,
       signal: input.signal,
-    },
-  );
+    });
+  } catch (primaryErr) {
+    if (primaryModel === 'llama-3.1-8b-instant') throw primaryErr;
+    raw = await groqChat(messages, {
+      apiKey: input.userGroqApiKey,
+      model: 'llama-3.1-8b-instant',
+      temperature: 0.2,
+      maxTokens: 3072,
+      timeoutMs: 18_000,
+      signal: input.signal,
+    });
+  }
 
   const rehydrated = rehydratePii(raw, pii.replacements);
   const validated = validateTailorPayload(rehydrated);

@@ -62,7 +62,7 @@ export async function analyzeWithGroq(
   const model =
     process.env.GROQ_ANALYZE_MODEL?.trim() ||
     process.env.GROQ_MODEL?.trim() ||
-    'llama-3.3-70b-versatile';
+    'llama-3.1-8b-instant';
 
   const raw = await groqChat(
     [

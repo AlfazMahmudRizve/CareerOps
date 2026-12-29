@@ -20,7 +20,7 @@ export type GroqChatOptions = {
 };
 
 const DEFAULT_BASE_URL = 'https://api.groq.com/openai/v1';
-const DEFAULT_MODEL = 'llama-3.3-70b-versatile';
+const DEFAULT_MODEL = 'llama-3.1-8b-instant';
 const DEFAULT_TIMEOUT_MS = 20_000;
 
 function resolveTimeoutMs(override?: number): number {
@@ -101,9 +101,15 @@ export async function groqChat(
       throw new Error('Groq returned empty completion content');
     }
 
+    const cleanedContent = content
+      .trim()
+      .replace(/^```(?:json)?\s*/i, '')
+      .replace(/\s*```$/i, '')
+      .trim();
+
     let parsed: unknown;
     try {
-      parsed = JSON.parse(content);
+      parsed = JSON.parse(cleanedContent);
     } catch (err) {
       throw new Error(`Groq returned non-JSON content: ${(err as Error).message}`);
     }
