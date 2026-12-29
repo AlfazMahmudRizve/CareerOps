@@ -4,7 +4,7 @@ import { outOfScopeResponse } from '../guardrail';
 import { consumeGlobalLlmBudget } from '../ratelimit';
 
 export type AnalyzerEngineMeta = {
-  engine: 'nim' | 'legacy';
+  engine: 'deterministic' | 'nim' | 'legacy';
   degraded: boolean;
   fallbackReason?: string;
   truncated?: boolean;
@@ -20,15 +20,28 @@ export type AnalyzerResult = {
   meta?: AnalyzerEngineMeta;
 };
 
-export type AnalyzeInput = LegacyInput | NimInput;
+export type AnalyzeInput = (LegacyInput | NimInput) & {
+  forceDeterministic?: boolean;
+};
 export type { LegacyResult, NimResult };
-export type AnalyzerBackend = 'legacy' | 'nim';
+export type AnalyzerBackend = 'deterministic' | 'legacy' | 'nim';
 
-const DEFAULT_BACKEND: AnalyzerBackend = 'legacy';
+const DEFAULT_BACKEND: AnalyzerBackend = 'deterministic';
 
 export async function analyze(input: AnalyzeInput): Promise<AnalyzerResult> {
+  if (input.forceDeterministic) {
+    const deterministic = await analyzeLegacy(input);
+    return {
+      ...deterministic,
+      meta: {
+        engine: 'deterministic',
+        degraded: false,
+      },
+    };
+  }
+
   const raw = (process.env.ANALYZER_BACKEND ?? DEFAULT_BACKEND).toLowerCase();
-  const backend: AnalyzerBackend = raw === 'nim' ? 'nim' : 'legacy';
+  const backend: AnalyzerBackend = raw === 'nim' ? 'nim' : 'deterministic';
 
   if (backend === 'nim') {
     const budget = await consumeGlobalLlmBudget();
@@ -39,7 +52,8 @@ export async function analyze(input: AnalyzeInput): Promise<AnalyzerResult> {
         meta: {
           engine: 'legacy',
           degraded: true,
-          fallbackReason: 'Daily AI analysis quota reached; ran calibrated deterministic ATS engine.',
+          fallbackReason:
+            'Daily AI analysis quota reached; ran calibrated deterministic ATS engine.',
         },
       };
     }
@@ -59,7 +73,8 @@ export async function analyze(input: AnalyzeInput): Promise<AnalyzerResult> {
         meta: {
           engine: 'legacy',
           degraded: true,
-          fallbackReason: 'AI analyzer temporarily unavailable; ran calibrated deterministic ATS engine.',
+          fallbackReason:
+            'AI analyzer temporarily unavailable; ran calibrated deterministic ATS engine.',
         },
       };
     }

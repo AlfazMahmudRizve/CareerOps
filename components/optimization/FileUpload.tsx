@@ -84,6 +84,7 @@ export function FileUpload({ onFileSelect, selectedLabel }: FileUploadProps) {
         id="optimize-resume-file"
         type="file"
         ref={fileInputRef}
+        tabIndex={-1}
         onChange={handleFileChange}
         className="sr-only"
         accept=".pdf,application/pdf"
@@ -121,7 +122,7 @@ export function FileUpload({ onFileSelect, selectedLabel }: FileUploadProps) {
                 type="button"
                 onClick={handleClear}
                 aria-label="Remove selected resume"
-                className="inline-flex items-center gap-1 text-xs text-zinc-400 hover:text-red-400 px-2 py-1 rounded bg-zinc-900 border border-zinc-800"
+                className="inline-flex items-center gap-1 text-xs text-zinc-400 hover:text-red-400 px-2 py-1 rounded bg-zinc-900 border border-zinc-800 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-500"
               >
                 <X className="h-3 w-3" /> Clear
               </button>

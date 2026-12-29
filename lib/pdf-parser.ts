@@ -43,6 +43,11 @@ export async function parsePdfFile(
   }
 
   if (!response.ok) {
+    if (response.status >= 500) {
+      throw new Error(
+        'The resume checker service is temporarily unavailable. Please try again in a moment.',
+      );
+    }
     throw new Error(
       payload?.error || `Failed to parse PDF (HTTP ${response.status}).`,
     );

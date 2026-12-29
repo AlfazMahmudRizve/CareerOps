@@ -2,11 +2,11 @@
 
 import { useEffect, useRef, type ReactNode } from 'react';
 
-const ALLOWED_PARENT_ORIGINS = ['https://fasttools.me', 'https://whoisalfaz.me'];
+const ALLOWED_PARENT_ORIGINS = ['https://fasttools.me'];
 export const EMBED_HEIGHT_MESSAGE_TYPE = 'careerops-embed-height';
 
 /**
- * Reports content height to an allowlisted parent host (e.g. fasttools.me)
+ * Reports content height to the allowlisted parent host (https://fasttools.me)
  * so cross-origin iframes auto-resize cleanly without vertical scrollbars.
  */
 export function EmbedHeightSync({
@@ -22,7 +22,7 @@ export function EmbedHeightSync({
     const el = ref.current;
     if (!el || window.parent === window) return;
 
-    let targetOrigin = 'https://fasttools.me';
+    let targetOrigin = ALLOWED_PARENT_ORIGINS[0];
     try {
       if (document.referrer) {
         const refOrigin = new URL(document.referrer).origin;
@@ -31,7 +31,7 @@ export function EmbedHeightSync({
         }
       }
     } catch {
-      // keep default origin
+      // keep default allowlisted origin
     }
 
     let lastHeight = 0;
@@ -52,12 +52,15 @@ export function EmbedHeightSync({
     };
 
     send();
-    const observer = new ResizeObserver(send);
-    observer.observe(el);
+    const resizeObserver = new ResizeObserver(send);
+    resizeObserver.observe(el);
+    const mutationObserver = new MutationObserver(send);
+    mutationObserver.observe(el, { childList: true, subtree: true });
     window.addEventListener('resize', send);
     return () => {
       cancelAnimationFrame(rafId);
-      observer.disconnect();
+      resizeObserver.disconnect();
+      mutationObserver.disconnect();
       window.removeEventListener('resize', send);
     };
   }, []);

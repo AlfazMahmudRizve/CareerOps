@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto';
 import { Ratelimit } from '@upstash/ratelimit';
 import { Redis } from '@upstash/redis';
 
@@ -25,6 +26,23 @@ const DAILY_LLM_BUDGET_CAP = Math.max(
   10,
   Number(process.env.DAILY_LLM_BUDGET_CAP || '400') || 400,
 );
+
+function todayUtcKey(): string {
+  return new Date().toISOString().slice(0, 10);
+}
+
+/**
+ * Hash client IP with SHA-256 + daily UTC salt so no raw IP address is stored
+ * in Upstash Redis or in-memory LRU rate-limit keys.
+ */
+export function hashRateLimitIdentity(ip: string, day = todayUtcKey()): string {
+  const safeIp = ip?.trim() || 'unknown';
+  const salt = process.env.RATELIMIT_SALT?.trim() || 'careerops-rl-daily';
+  return createHash('sha256')
+    .update(`${day}:${salt}:${safeIp}`)
+    .digest('hex')
+    .slice(0, 32);
+}
 
 // ---------------------------------------------------------------------------
 // Distributed Upstash Redis client (active whenever free-tier env vars exist)
@@ -129,7 +147,8 @@ export function checkRateLimit(
   tier: RateLimitTier = 'analyze',
 ): RateLimitResult {
   const cfg = TIER_CONFIGS[tier];
-  return checkInMemoryBucket(`${tier}:${ip || 'unknown'}`, cfg.requests, cfg.windowSec);
+  const hashedId = hashRateLimitIdentity(ip);
+  return checkInMemoryBucket(`${tier}:${hashedId}`, cfg.requests, cfg.windowSec);
 }
 
 /**
@@ -139,23 +158,26 @@ export async function enforceRateLimit(
   ip: string,
   tier: RateLimitTier,
 ): Promise<RateLimitResult> {
-  const safeIp = ip || 'unknown';
+  const hashedId = hashRateLimitIdentity(ip);
   const limiter = getUpstashLimiter(tier);
 
   if (limiter) {
     try {
-      const res = await limiter.limit(safeIp);
+      const res = await limiter.limit(hashedId);
       if (res.success) {
         return { allowed: true, remaining: res.remaining };
       }
       const retryAfterSec = Math.max(1, Math.ceil((res.reset - Date.now()) / 1000));
       return { allowed: false, retryAfterSec, remaining: 0 };
     } catch (err) {
-      console.warn('[ratelimit] Upstash check failed, falling back to local LRU:', err);
+      console.warn(
+        '[ratelimit] Upstash check failed, falling back to local LRU:',
+        err instanceof Error ? err.message : 'unknown error',
+      );
     }
   }
 
-  return checkRateLimit(safeIp, tier);
+  return checkRateLimit(ip, tier);
 }
 
 // ---------------------------------------------------------------------------
@@ -163,10 +185,6 @@ export async function enforceRateLimit(
 // ---------------------------------------------------------------------------
 let inMemDailyKey = '';
 let inMemDailyCount = 0;
-
-function todayUtcKey(): string {
-  return new Date().toISOString().slice(0, 10);
-}
 
 /**
  * Atomically checks and increments the global daily LLM call counter.
@@ -194,7 +212,10 @@ export async function consumeGlobalLlmBudget(): Promise<{
         cap: DAILY_LLM_BUDGET_CAP,
       };
     } catch (err) {
-      console.warn('[ratelimit] Upstash budget check failed, using local counter:', err);
+      console.warn(
+        '[ratelimit] Upstash budget check failed, using local counter:',
+        err instanceof Error ? err.message : 'unknown error',
+      );
     }
   }
 

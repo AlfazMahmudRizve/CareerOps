@@ -35,8 +35,38 @@ export function getTrustedClientIp(req: NextRequest): string {
 }
 
 /**
- * Verify that browser-initiated POSTs come from our own origin or an explicitly
- * allowlisted embed host, blocking cross-site CSRF quota drain.
+ * Detect whether a request originates from an embedded checker context
+ * (allowlisted embed host Origin, allowlisted embed host Referer, or /embed* Referer path).
+ */
+export function isEmbedContext(req: NextRequest): boolean {
+  const origin = req.headers.get('origin')?.trim().toLowerCase();
+  if (origin && ALLOWED_EMBED_ORIGINS.includes(origin)) {
+    return true;
+  }
+
+  const referer = req.headers.get('referer')?.trim();
+  if (referer) {
+    try {
+      const parsed = new URL(referer);
+      if (ALLOWED_EMBED_ORIGINS.includes(parsed.origin.toLowerCase())) {
+        return true;
+      }
+      if (parsed.pathname.toLowerCase().startsWith('/embed')) {
+        return true;
+      }
+    } catch {
+      if (referer.toLowerCase().includes('/embed')) {
+        return true;
+      }
+    }
+  }
+
+  return false;
+}
+
+/**
+ * Browser-origin allowlist check: verifies that browser-initiated POSTs with an
+ * Origin header come from CareerOps's own origin or an explicitly allowlisted embed host.
  */
 export function verifyAllowedOrigin(req: NextRequest): NextResponse | null {
   const origin = req.headers.get('origin')?.trim().toLowerCase();
@@ -70,8 +100,7 @@ export function verifyAllowedOrigin(req: NextRequest): NextResponse | null {
 }
 
 /**
- * Enforce application/json Content-Type so browsers require CORS preflight
- * and cannot bypass CSRF via text/plain simple requests.
+ * Enforce application/json Content-Type on JSON API routes (rejects text/plain with HTTP 415).
  */
 export function enforceJsonContentType(req: NextRequest): NextResponse | null {
   const ct = (req.headers.get('content-type') || '').toLowerCase();

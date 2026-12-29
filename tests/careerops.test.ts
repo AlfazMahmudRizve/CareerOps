@@ -10,7 +10,7 @@ import { redactPii, rehydratePii } from '@/lib/pii';
 import { validateTailorPayload } from '@/lib/tailor/schema';
 import { verifyTailoredFacts } from '@/lib/tailor/verify';
 import { tailorTopGradeLegacy } from '@/lib/tailor/top-grade';
-import { checkRateLimit } from '@/lib/ratelimit';
+import { checkRateLimit, hashRateLimitIdentity } from '@/lib/ratelimit';
 import { sanitizeHttpUrl, safeJsonLd } from '@/lib/http';
 
 const SAMPLE_RESUME = `
@@ -46,9 +46,12 @@ Requirements & Qualifications:
 `;
 
 describe('Calibrated Deterministic ATS Analyzer', () => {
-  it('matches exact token boundaries without substring false positives (java vs javascript)', () => {
+  it('matches exact token boundaries without substring false positives (java vs javascript, js vs next.js)', () => {
     expect(hasTokenMatch('proficient in javascript and typescript', 'java')).toBe(false);
     expect(hasTokenMatch('proficient in java and spring boot', 'java')).toBe(true);
+    expect(hasTokenMatch('built apps with next.js and node.js', 'js')).toBe(false);
+    expect(hasTokenMatch('built apps with js and ts', 'js')).toBe(true);
+    expect(hasTokenMatch('experience with .net and asp.net', '.net')).toBe(true);
     expect(hasTokenMatch('experience with c++, c#, go, ai, ml, and k8s', 'c++')).toBe(true);
     expect(hasTokenMatch('experience with c++, c#, go, ai, ml, and k8s', 'go')).toBe(true);
     expect(hasTokenMatch('experience with c++, c#, go, ai, ml, and k8s', 'k8s')).toBe(true);
@@ -65,7 +68,50 @@ describe('Calibrated Deterministic ATS Analyzer', () => {
     expect(res.missingKeywords).toContain('graphql');
     expect(res.matchScore).toBeGreaterThan(30);
     expect(res.matchScore).toBeLessThan(95);
-    expect(res.meta?.engine).toBe('legacy');
+    expect(res.meta?.engine).toBe('deterministic');
+    expect(res.meta?.degraded).toBe(false);
+  });
+
+  it('eliminates 29 Dec junk terms, generic filler words, and unbalanced brackets, and moves score upward when a missing skill is added', async () => {
+    const baseResume = `Alex Rivera
+SUMMARY
+Full-Stack Software Engineer with 5+ years building React, Next.js, TypeScript, and Node.js web applications.
+EXPERIENCE
+- Built dashboards in React, TypeScript, and Next.js.
+- Reduced PostgreSQL query latency via indexing and Redis caching.
+- Designed REST and GraphQL APIs in Node.js with CI/CD via GitHub Actions.
+- Deployed Docker containers on AWS.
+SKILLS
+TypeScript, React, Next.js, Node.js, PostgreSQL, Redis, AWS, Docker, GitHub Actions, REST, GraphQL, Jest`;
+
+    const platformJd = `Senior Full-Stack Engineer (Platform)
+Requirements & Qualifications:
+- 4+ years of production experience with TypeScript, React, Next.js, and Node.js.
+- Strong experience designing PostgreSQL schemas, Redis caching layers, and GraphQL or REST APIs.
+- Hands-on cloud infrastructure experience with AWS, Docker, Kubernetes, Terraform, and CI/CD (GitHub Actions).
+- Experience with Playwright end-to-end testing, Datadog observability, and Microservices architecture.
+- Familiarity with Python or Go is a plus.
+Responsibilities:
+- Architect scalable web applications and distributed backend APIs.
+- Collaborate with product managers and designers to ship measurable Core Web Vitals improvements.`;
+
+    const res1 = await analyzeLegacy({ resumeText: baseResume, jdText: platformJd });
+    const bannedJunk = ['layers', 'hands', 'postgresql schemas', 'ci/cd (github actions', 'playwright end', 'familiarity'];
+    for (const junk of bannedJunk) {
+      expect(res1.missingKeywords).not.toContain(junk);
+    }
+    for (const term of [...res1.matchedKeywords, ...res1.missingKeywords]) {
+      expect(term).not.toMatch(/[()[\]{}]/);
+    }
+    expect(res1.missingKeywords).toContain('kubernetes');
+    expect(res1.missingKeywords).toContain('terraform');
+
+    // Adding a named missing skill (Kubernetes) must move matchScore upward
+    const editedResume = `${baseResume}\n- Operated Kubernetes clusters in production.`;
+    const res2 = await analyzeLegacy({ resumeText: editedResume, jdText: platformJd });
+    expect(res2.matchedKeywords).toContain('kubernetes');
+    expect(res2.missingKeywords).not.toContain('kubernetes');
+    expect(res2.matchScore).toBeGreaterThan(res1.matchScore);
   });
 
   it('gives 0 score when resume shares zero skills or domain terms with JD (no +15 floor)', async () => {
@@ -208,7 +254,14 @@ describe('HTTP Security Utilities & Rate Limiter', () => {
     expect(safeJsonLd({ a: '</script><script>' })).not.toContain('</script>');
   });
 
-  it('enforces tiered in-memory rate limits cleanly', () => {
+  it('enforces tiered in-memory rate limits cleanly and hashes client IPs with daily UTC salt', () => {
+    const rawIp = '203.0.113.42';
+    const hashDay1 = hashRateLimitIdentity(rawIp, '2026-12-29');
+    const hashDay2 = hashRateLimitIdentity(rawIp, '2026-12-30');
+    expect(hashDay1).toMatch(/^[a-f0-9]{32}$/);
+    expect(hashDay1).not.toContain('203.0.113.42');
+    expect(hashDay1).not.toBe(hashDay2);
+
     const ip = `test-ip-${Date.now()}`;
     for (let i = 0; i < 4; i++) {
       expect(checkRateLimit(ip, 'tailor').allowed).toBe(true);

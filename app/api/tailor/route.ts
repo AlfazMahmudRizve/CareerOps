@@ -5,6 +5,7 @@ import { GuardrailError } from '@/lib/guardrail';
 import {
   enforceJsonContentType,
   getTrustedClientIp,
+  isEmbedContext,
   verifyAllowedOrigin,
 } from '@/lib/http';
 import { enforceRateLimit } from '@/lib/ratelimit';
@@ -30,6 +31,13 @@ const TailorBodySchema = z.object({
 });
 
 export async function POST(req: NextRequest) {
+  if (isEmbedContext(req)) {
+    return NextResponse.json(
+      { error: 'Tailoring is disabled in embedded checker mode.' },
+      { status: 403 },
+    );
+  }
+
   const originErr = verifyAllowedOrigin(req);
   if (originErr) return originErr;
 

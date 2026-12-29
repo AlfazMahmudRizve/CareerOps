@@ -4,6 +4,7 @@ import { analyze } from '@/lib/analyzer';
 import {
   enforceJsonContentType,
   getTrustedClientIp,
+  isEmbedContext,
   verifyAllowedOrigin,
 } from '@/lib/http';
 import { enforceRateLimit } from '@/lib/ratelimit';
@@ -22,6 +23,7 @@ const AnalyzeBodySchema = z.object({
     .trim()
     .min(10, 'Job description must be at least 10 characters.')
     .max(20_000, 'Job description exceeds 20,000 characters.'),
+  mode: z.enum(['deterministic', 'auto']).optional(),
 });
 
 export async function POST(req: NextRequest) {
@@ -55,15 +57,20 @@ export async function POST(req: NextRequest) {
     );
   }
 
+  const forceDeterministic =
+    parsed.data.mode === 'deterministic' || isEmbedContext(req);
+
   try {
     const result = await analyze({
       resumeText: parsed.data.resumeText,
       jdText: parsed.data.jdText,
       signal: req.signal,
+      forceDeterministic,
     });
     return NextResponse.json(result);
   } catch (err) {
-    console.error('[api/analyze] analyze failed:', err);
+    const msg = err instanceof Error ? err.message : 'unknown error';
+    console.error('[api/analyze] analyze failed:', msg);
     return NextResponse.json(
       { error: 'Resume analysis failed. Please try again.' },
       { status: 500 },

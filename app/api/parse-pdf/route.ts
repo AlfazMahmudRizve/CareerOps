@@ -8,11 +8,16 @@ export const maxDuration = 60;
 export const dynamic = 'force-dynamic';
 
 const MAX_PDF_BYTES = 5 * 1024 * 1024; // 5 MB hard cap
+const MAX_PDF_PAGES = 20; // 20-page hard cap
+const MAX_EXTRACTED_CHARS = 100_000; // Decompression-bomb extracted-text safety cap
 const PDF_MAGIC = '%PDF-';
 
 type PdfInspectorResult = {
   pdfType?: string;
   markdown?: string;
+  pageCount?: number;
+  totalPages?: number;
+  pages?: unknown[];
   pagesNeedingOcr?: number[];
   pagesWithColumns?: number[];
 };
@@ -31,6 +36,12 @@ async function loadPdfInspector(): Promise<PdfInspectorModule | null> {
   } catch {
     return null;
   }
+}
+
+function estimateRawPageCount(buffer: Buffer): number {
+  const raw = buffer.toString('latin1');
+  const matches = raw.match(/\/Type\s*\/Page\b(?!s)/g);
+  return matches ? matches.length : 0;
 }
 
 export async function POST(req: NextRequest) {
@@ -93,6 +104,15 @@ export async function POST(req: NextRequest) {
       );
     }
 
+    // Fast pre-parse page count guard
+    const roughPages = estimateRawPageCount(buffer);
+    if (roughPages > MAX_PDF_PAGES) {
+      return NextResponse.json(
+        { error: `PDF exceeds the ${MAX_PDF_PAGES}-page limit. Please upload a shorter resume.` },
+        { status: 413 },
+      );
+    }
+
     let extractedText = '';
     let detectedScanned = false;
     let parserUsed: 'pdf-inspector' | 'pdf-parse' = 'pdf-parse';
@@ -104,6 +124,17 @@ export async function POST(req: NextRequest) {
       try {
         const res = inspector.processPdf(buffer);
         if (res) {
+          const inspectorPages =
+            res.pageCount ?? res.totalPages ?? (Array.isArray(res.pages) ? res.pages.length : 0);
+          if (inspectorPages > MAX_PDF_PAGES) {
+            return NextResponse.json(
+              {
+                error: `PDF exceeds the ${MAX_PDF_PAGES}-page limit. Please upload a shorter resume.`,
+              },
+              { status: 413 },
+            );
+          }
+
           hasMultiColumn = Boolean(res.pagesWithColumns && res.pagesWithColumns.length > 0);
           if (res.pdfType === 'Scanned' || res.pdfType === 'ImageBased') {
             detectedScanned = true;
@@ -121,22 +152,46 @@ export async function POST(req: NextRequest) {
           }
         }
       } catch (err) {
-        console.warn('[parse-pdf] pdf-inspector failed, falling back to pdf-parse:', err);
+        console.warn(
+          '[parse-pdf] pdf-inspector fallback triggered:',
+          err instanceof Error ? err.message : 'parser error',
+        );
       }
     }
 
-    // 2. Secondary Strategy: pdf-parse (pure JS fallback)
+    // 2. Secondary Strategy: pdf-parse (pure JS fallback) with strict page cap
     if (!extractedText) {
       try {
-        const data = await pdfParse(buffer);
+        const data = await pdfParse(buffer, { max: MAX_PDF_PAGES });
+        if (typeof data?.numpages === 'number' && data.numpages > MAX_PDF_PAGES) {
+          return NextResponse.json(
+            {
+              error: `PDF exceeds the ${MAX_PDF_PAGES}-page limit. Please upload a shorter resume.`,
+            },
+            { status: 413 },
+          );
+        }
         const text = data?.text?.trim() || '';
         if (text.length >= 25) {
           extractedText = text;
           parserUsed = 'pdf-parse';
         }
       } catch (err) {
-        console.warn('[parse-pdf] pdf-parse failed:', err);
+        console.warn(
+          '[parse-pdf] pdf-parse error:',
+          err instanceof Error ? err.message : 'parser error',
+        );
       }
+    }
+
+    if (extractedText.length > MAX_EXTRACTED_CHARS) {
+      return NextResponse.json(
+        {
+          error:
+            'Extracted PDF text exceeds the 100,000-character safety limit. Please upload a standard resume PDF.',
+        },
+        { status: 413 },
+      );
     }
 
     if (!extractedText) {
@@ -155,7 +210,10 @@ export async function POST(req: NextRequest) {
       },
     });
   } catch (err) {
-    console.error('[parse-pdf] unexpected error:', err);
+    console.error(
+      '[parse-pdf] unexpected error:',
+      err instanceof Error ? err.message : 'unknown error',
+    );
     return NextResponse.json(
       { error: 'Failed to process PDF. Please try another file.' },
       { status: 500 },

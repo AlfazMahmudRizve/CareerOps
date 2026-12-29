@@ -23,6 +23,21 @@ const baseCsp = [
   ...(isDev ? [] : ['upgrade-insecure-requests']),
 ].join('; ');
 
+const embedCsp = [
+  "default-src 'self'",
+  `script-src 'self' 'unsafe-inline'${isDev ? " 'unsafe-eval'" : ''}`,
+  "style-src 'self' 'unsafe-inline' https://fonts.googleapis.com",
+  "img-src 'self' data: blob:",
+  "font-src 'self' https://fonts.gstatic.com data:",
+  "connect-src 'self'",
+  "frame-src 'none'",
+  "worker-src 'none'",
+  "object-src 'none'",
+  "base-uri 'self'",
+  "form-action 'self'",
+  ...(isDev ? [] : ['upgrade-insecure-requests']),
+].join('; ');
+
 const sharedSecurityHeaders = [
   { key: 'X-Content-Type-Options', value: 'nosniff' },
   { key: 'Referrer-Policy', value: 'strict-origin-when-cross-origin' },
@@ -60,14 +75,14 @@ const nextConfig = {
         ],
       },
       {
-        // Bare embed routes opened strictly to approved host origins (e.g. fasttools.me)
+        // Bare embed routes opened strictly to approved host origins (https://fasttools.me)
         source: '/embed/:path*',
         headers: [
           ...sharedSecurityHeaders,
           { key: 'X-Robots-Tag', value: 'noindex, follow' },
           {
             key: 'Content-Security-Policy',
-            value: `${baseCsp}; frame-ancestors ${embedAllowedOrigins}`,
+            value: `${embedCsp}; frame-ancestors ${embedAllowedOrigins}`,
           },
         ],
       },
