@@ -1,97 +1,211 @@
-/**
- * In-memory token-bucket rate limiter, keyed by client IP.
- *
- * ────────────────────────────────────────────────────────────────────
- * Algorithm (unit-style reference)
- * ────────────────────────────────────────────────────────────────────
- * State per IP:
- *   tokens       — current available tokens (float, 0..CAP)
- *   lastRefill   — ms timestamp of the last refill calculation
- *
- * On each call to `checkRateLimit(ip)`:
- *   1.  Look up (or create) the bucket for `ip`.
- *   2.  Compute elapsed seconds since `lastRefill`:
- *           delta = (now - lastRefill) / 1000
- *   3.  Add `delta * REFILL_PER_SEC` tokens, capped at CAP:
- *           tokens = min(CAP, tokens + delta * REFILL_PER_SEC)
- *   4.  Update `lastRefill = now`.
- *   5.  If `tokens >= 1`: consume one token and return { allowed: true }.
- *       Otherwise: compute `retryAfterSec = ceil((1 - tokens) / REFILL_PER_SEC)`
- *       and return { allowed: false, retryAfterSec }.
- *
- * Defaults: CAP = 30, WINDOW_SEC = 60, so REFILL_PER_SEC = 30/60 = 0.5
- * tokens/second, i.e. up to 30 requests per minute per IP.
- *
- * ────────────────────────────────────────────────────────────────────
- * Caveats
- * ────────────────────────────────────────────────────────────────────
- *  - State lives in the Node.js process memory only; it resets on
- *    server restart and is NOT shared across multiple instances.
- *    For multi-region / multi-instance deployments swap this for a
- *    Redis-backed limiter.
- *  - This is best-effort abuse mitigation, not a security boundary.
- */
+import { Ratelimit } from '@upstash/ratelimit';
+import { Redis } from '@upstash/redis';
+
+export type RateLimitTier = 'analyze' | 'tailor' | 'parse-pdf' | 'structure';
 
 export type RateLimitResult = {
-    /** True if the request is allowed (a token was consumed). */
-    allowed: boolean;
-    /**
-     * Seconds the caller should wait before retrying. Only set when
-     * `allowed` is false; rounded up to the nearest whole second.
-     */
-    retryAfterSec?: number;
+  allowed: boolean;
+  retryAfterSec?: number;
+  remaining?: number;
 };
 
+type TierConfig = {
+  requests: number;
+  windowSec: number;
+};
+
+const TIER_CONFIGS: Record<RateLimitTier, TierConfig> = {
+  analyze: { requests: 10, windowSec: 60 },
+  tailor: { requests: 4, windowSec: 60 },
+  'parse-pdf': { requests: 10, windowSec: 60 },
+  structure: { requests: 10, windowSec: 60 },
+};
+
+const DAILY_LLM_BUDGET_CAP = Math.max(
+  10,
+  Number(process.env.DAILY_LLM_BUDGET_CAP || '400') || 400,
+);
+
+// ---------------------------------------------------------------------------
+// Distributed Upstash Redis client (active whenever free-tier env vars exist)
+// ---------------------------------------------------------------------------
+let redisClient: Redis | null = null;
+const upstashLimiters = new Map<RateLimitTier, Ratelimit>();
+
+function getRedis(): Redis | null {
+  if (redisClient) return redisClient;
+  const url = process.env.UPSTASH_REDIS_REST_URL?.trim();
+  const token = process.env.UPSTASH_REDIS_REST_TOKEN?.trim();
+  if (!url || !token) return null;
+
+  redisClient = new Redis({ url, token });
+  return redisClient;
+}
+
+function getUpstashLimiter(tier: RateLimitTier): Ratelimit | null {
+  const redis = getRedis();
+  if (!redis) return null;
+
+  let limiter = upstashLimiters.get(tier);
+  if (!limiter) {
+    const cfg = TIER_CONFIGS[tier];
+    limiter = new Ratelimit({
+      redis,
+      limiter: Ratelimit.slidingWindow(cfg.requests, `${cfg.windowSec} s`),
+      prefix: `careerops:rl:${tier}`,
+      analytics: false,
+    });
+    upstashLimiters.set(tier, limiter);
+  }
+  return limiter;
+}
+
+// ---------------------------------------------------------------------------
+// Bounded LRU in-memory fallback (for local dev or when Upstash is unconfigured)
+// ---------------------------------------------------------------------------
 type Bucket = {
-    tokens: number;
-    lastRefill: number;
+  tokens: number;
+  lastRefill: number;
 };
 
-/** Maximum tokens a bucket can hold. */
-const CAP = 30;
-/** Refill window in seconds. */
-const WINDOW_SEC = 60;
-/** Tokens added per second (continuous sliding refill). */
-const REFILL_PER_SEC = CAP / WINDOW_SEC; // 0.5
+const MAX_INMEM_BUCKETS = 2_000;
+const STALE_MS = 10 * 60 * 1000;
+const inMemBuckets = new Map<string, Bucket>();
+
+function sweepInMemBuckets(now: number): void {
+  if (inMemBuckets.size < MAX_INMEM_BUCKETS) return;
+  for (const [k, b] of inMemBuckets) {
+    if (now - b.lastRefill > STALE_MS) {
+      inMemBuckets.delete(k);
+    }
+    if (inMemBuckets.size < MAX_INMEM_BUCKETS * 0.75) break;
+  }
+  // Hard LRU cap if all buckets are fresh
+  while (inMemBuckets.size >= MAX_INMEM_BUCKETS) {
+    const oldestKey = inMemBuckets.keys().next().value;
+    if (!oldestKey) break;
+    inMemBuckets.delete(oldestKey);
+  }
+}
+
+function checkInMemoryBucket(
+  key: string,
+  cap: number,
+  windowSec: number,
+): RateLimitResult {
+  const now = Date.now();
+  const refillPerSec = cap / windowSec;
+  sweepInMemBuckets(now);
+
+  let bucket = inMemBuckets.get(key);
+  if (!bucket) {
+    bucket = { tokens: cap, lastRefill: now };
+  } else {
+    // Refresh insertion order for LRU eviction
+    inMemBuckets.delete(key);
+    const deltaSec = (now - bucket.lastRefill) / 1000;
+    if (deltaSec > 0) {
+      bucket.tokens = Math.min(cap, bucket.tokens + deltaSec * refillPerSec);
+      bucket.lastRefill = now;
+    }
+  }
+  inMemBuckets.set(key, bucket);
+
+  if (bucket.tokens >= 1) {
+    bucket.tokens -= 1;
+    return { allowed: true, remaining: Math.floor(bucket.tokens) };
+  }
+
+  const needed = 1 - bucket.tokens;
+  const retryAfterSec = Math.max(1, Math.ceil(needed / refillPerSec));
+  return { allowed: false, retryAfterSec, remaining: 0 };
+}
 
 /**
- * Buckets keyed by IP. Module-scoped so it survives between requests
- * within the same Node.js process.
+ * Synchronous in-memory limiter retained for unit tests and quick checks.
  */
-const buckets: Map<string, Bucket> = new Map();
+export function checkRateLimit(
+  ip: string,
+  tier: RateLimitTier = 'analyze',
+): RateLimitResult {
+  const cfg = TIER_CONFIGS[tier];
+  return checkInMemoryBucket(`${tier}:${ip || 'unknown'}`, cfg.requests, cfg.windowSec);
+}
 
 /**
- * Check (and atomically consume) a token for the given IP.
- *
- * @param ip Client identifier (e.g. `x-forwarded-for` value or `"unknown"`).
- * @returns `{ allowed: true }` on success, or `{ allowed: false, retryAfterSec }`
- *          when the caller is being rate-limited.
+ * Distributed rate limit check (Upstash Redis when configured, bounded LRU fallback otherwise).
  */
-export function checkRateLimit(ip: string): RateLimitResult {
-    const now = Date.now();
-    const key = ip || "unknown";
+export async function enforceRateLimit(
+  ip: string,
+  tier: RateLimitTier,
+): Promise<RateLimitResult> {
+  const safeIp = ip || 'unknown';
+  const limiter = getUpstashLimiter(tier);
 
-    let bucket = buckets.get(key);
-    if (!bucket) {
-        // Brand-new caller: start with a full bucket so legitimate first
-        // visitors aren't penalized for sharing an IP range.
-        bucket = { tokens: CAP, lastRefill: now };
-        buckets.set(key, bucket);
-    } else {
-        const deltaSec = (now - bucket.lastRefill) / 1000;
-        if (deltaSec > 0) {
-            bucket.tokens = Math.min(CAP, bucket.tokens + deltaSec * REFILL_PER_SEC);
-            bucket.lastRefill = now;
-        }
+  if (limiter) {
+    try {
+      const res = await limiter.limit(safeIp);
+      if (res.success) {
+        return { allowed: true, remaining: res.remaining };
+      }
+      const retryAfterSec = Math.max(1, Math.ceil((res.reset - Date.now()) / 1000));
+      return { allowed: false, retryAfterSec, remaining: 0 };
+    } catch (err) {
+      console.warn('[ratelimit] Upstash check failed, falling back to local LRU:', err);
     }
+  }
 
-    if (bucket.tokens >= 1) {
-        bucket.tokens -= 1;
-        return { allowed: true };
+  return checkRateLimit(safeIp, tier);
+}
+
+// ---------------------------------------------------------------------------
+// Global Daily LLM Circuit Breaker (protects $0 free-tier Groq/NIM quotas)
+// ---------------------------------------------------------------------------
+let inMemDailyKey = '';
+let inMemDailyCount = 0;
+
+function todayUtcKey(): string {
+  return new Date().toISOString().slice(0, 10);
+}
+
+/**
+ * Atomically checks and increments the global daily LLM call counter.
+ * Returns `{ allowed: false }` once `DAILY_LLM_BUDGET_CAP` is reached so routes
+ * degrade gracefully to deterministic analysis instead of draining quotas.
+ */
+export async function consumeGlobalLlmBudget(): Promise<{
+  allowed: boolean;
+  used: number;
+  cap: number;
+}> {
+  const day = todayUtcKey();
+  const redis = getRedis();
+
+  if (redis) {
+    try {
+      const key = `careerops:llm-budget:${day}`;
+      const count = await redis.incr(key);
+      if (count === 1) {
+        await redis.expire(key, 60 * 60 * 26);
+      }
+      return {
+        allowed: count <= DAILY_LLM_BUDGET_CAP,
+        used: count,
+        cap: DAILY_LLM_BUDGET_CAP,
+      };
+    } catch (err) {
+      console.warn('[ratelimit] Upstash budget check failed, using local counter:', err);
     }
+  }
 
-    // Not enough tokens — tell the client how long to wait.
-    const needed = 1 - bucket.tokens; // amount of tokens we still need
-    const retryAfterSec = Math.max(1, Math.ceil(needed / REFILL_PER_SEC));
-    return { allowed: false, retryAfterSec };
+  if (inMemDailyKey !== day) {
+    inMemDailyKey = day;
+    inMemDailyCount = 0;
+  }
+  inMemDailyCount += 1;
+  return {
+    allowed: inMemDailyCount <= DAILY_LLM_BUDGET_CAP,
+    used: inMemDailyCount,
+    cap: DAILY_LLM_BUDGET_CAP,
+  };
 }
